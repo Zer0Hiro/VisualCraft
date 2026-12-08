@@ -7,6 +7,16 @@ use crate::catalog::{Head, Shape};
 use eframe::egui::{pos2, vec2, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
 
+/// Height of a sequence-diagram actor's stick figure; its name sits right under it (a .vpp
+/// InteractionActor saves its caption at y = 35, 15 high).
+pub const ACTOR_HEAD: f32 = 35.0;
+pub const LIFELINE_NAME: f32 = 15.0;
+
+/// Shapes messages attach to at their own height.
+pub fn is_lifeline(shape: Shape) -> bool {
+    matches!(shape, Shape::Lifeline | Shape::ActorLifeline)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Fill {
     None,
@@ -470,6 +480,20 @@ pub fn outline(shape: Shape, r: Rect) -> Vec<Prim> {
             v.push(Prim::poly(rect_pts(head), Body));
             v.push(Prim::line(vec![pos2(c.x, head.bottom()), pos2(c.x, r.bottom())]).dashed());
         }
+        ActorLifeline => {
+            // A stick figure in the top 50 units, then the dashed lifeline down the rest.
+            let fig = egui_rect(pos2(c.x - 12.0, r.top()), pos2(c.x + 12.0, r.top() + (ACTOR_HEAD).min(h)));
+            let s = fig.width() / 2.0;
+            let head_c = pos2(c.x, fig.top() + s * 0.6);
+            v.push(Prim::poly(ellipse_pts(head_c, vec2(s * 0.55, s * 0.55), 24), Body));
+            let hip = fig.top() + fig.height() * 0.62;
+            v.push(Prim::line(vec![pos2(c.x, fig.top() + s * 1.2), pos2(c.x, hip)]));
+            v.push(Prim::line(vec![pos2(fig.left(), fig.top() + fig.height() * 0.36), pos2(fig.right(), fig.top() + fig.height() * 0.36)]));
+            v.push(Prim::line(vec![fig.left_bottom(), pos2(c.x, hip), fig.right_bottom()]));
+            if h > ACTOR_HEAD + LIFELINE_NAME {
+                v.push(Prim::line(vec![pos2(c.x, r.top() + ACTOR_HEAD + LIFELINE_NAME), pos2(c.x, r.bottom())]).dashed());
+            }
+        }
         Actor => {
             let s = (w.min(h * 0.5)) / 2.0;
             let head_c = pos2(c.x, r.top() + s * 0.6);
@@ -550,7 +574,7 @@ pub fn label_at(shape: Shape) -> LabelAt {
             LabelAt::Below
         }
         Bar | HLine | Freehand | Progress | Slider => LabelAt::Hidden,
-        Package | Frame | Group | DashedRoundRect | Node3D | Window | Lifeline | Classifier => {
+        Package | Frame | Group | DashedRoundRect | Node3D | Window | Lifeline | ActorLifeline | Classifier => {
             LabelAt::Top
         }
         PoolH => LabelAt::LeftColumn,
@@ -601,6 +625,13 @@ pub fn boundary_point(shape: Shape, r: Rect, toward: Pos2) -> Pos2 {
         Lifeline => {
             // Messages attach to the dashed line at their own height.
             if toward.y > r.top() + 40.0 && toward.y < r.bottom() {
+                pos2(c.x, toward.y)
+            } else {
+                rect_hit(r, c, d)
+            }
+        }
+        ActorLifeline => {
+            if toward.y > r.top() + ACTOR_HEAD + LIFELINE_NAME && toward.y < r.bottom() {
                 pos2(c.x, toward.y)
             } else {
                 rect_hit(r, c, d)

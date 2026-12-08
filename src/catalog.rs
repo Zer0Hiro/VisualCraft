@@ -58,6 +58,8 @@ pub enum Shape {
     PoolH,
     PoolV,
     Lifeline,
+    /// A sequence-diagram actor: a small stick figure on top of a dashed lifeline.
+    ActorLifeline,
     Actor,
     Person,
     Boundary,
@@ -588,6 +590,7 @@ fn node_shape(n: &str) -> Shape {
         "ControlInteractionLifeline" | "ControlCommunicationLifeLine" => Some(Control),
         "EntityInteractionLifeline" | "EntityCommunicationLifeLine" => Some(EntityIcon),
         "InteractionLifeLine" => Some(Lifeline),
+        "InteractionActor" => Some(ActorLifeline),
         "CommunicationLifeLine" => Some(Rect),
         "Node" | "DeviceNode" | "ExecutionEnvironmentNode" | "ArchiMateNode"
         | "ArchiMateNEXTTechnologyNode" | "C4modelDeploymentNode" | "C4modelInfrastructureNode"
@@ -952,6 +955,7 @@ fn default_size(shape: Shape, n: &str) -> Vec2 {
         PoolH => v(640.0, 180.0),
         PoolV => v(220.0, 480.0),
         Lifeline => v(120.0, 320.0),
+        ActorLifeline => v(40.0, 320.0),
         Actor => v(40.0, 80.0),
         Person => v(140.0, 120.0),
         Boundary | Control | EntityIcon => v(56.0, 48.0),

@@ -217,6 +217,14 @@ fn colour(v: &str) -> Option<[u8; 4]> {
     (nums.len() == 4).then(|| [nums[0], nums[1], nums[2], nums[3]])
 }
 
+/// A `_fillColor` with its `@transparency` percentage applied to the colour's alpha.
+fn fill(v: &str) -> Option<[u8; 4]> {
+    let mut c = colour(v)?;
+    let see_through = v.split("@transparency=").nth(1).and_then(|t| t.split(|ch: char| !ch.is_ascii_digit()).next()?.parse::<u32>().ok()).unwrap_or(0).min(100);
+    c[3] = (c[3] as u32 * (100 - see_through) / 100) as u8;
+    Some(c)
+}
+
 fn s(row: &HashMap<String, Value>, k: &str) -> String {
     row.get(k).and_then(Value::text).unwrap_or_default()
 }
@@ -356,7 +364,12 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             n.body = body_of(&model_id);
             n.stereotype = stereotypes_of(&model_id);
             // Only an explicit fill counts; `background` is written for every shape, even unfilled ones.
-            n.fill = def.fields.get("_fillColor").and_then(|v| colour(v));
+            // Its `@transparency` is a percentage (a combined fragment is saved at 100: see-through),
+            // and the original never fills an operand, whatever its colour says.
+            n.fill = def.fields.get("_fillColor").and_then(|v| fill(v));
+            if s(e, "SHAPE_TYPE") == "InteractionOperand" {
+                n.fill = Some([0, 0, 0, 0]);
+            }
             (n.doc, n.props) = details_of(&model_id);
             // A note's words are saved as its documentation; show them on the note.
             if n.name.is_empty() && s(e, "SHAPE_TYPE").eq_ignore_ascii_case("NOTE") {
@@ -409,6 +422,10 @@ mod tests {
     fn reads_routes_and_inline_members() {
         assert_eq!(route("\"233,164;233,720;1068,720;436,0;\""), vec![[233.0, 164.0], [233.0, 720.0], [1068.0, 720.0], [436.0, 0.0]]);
         assert!(route("\"5,5;\"").is_empty());
+        // A fill's transparency is a percentage taken off its alpha.
+        assert_eq!(fill("(@transparency=100;, @color1=(122, 207, 245, 0);)").unwrap()[3], 0);
+        assert_eq!(fill("(@transparency=0;, @color1=(122, 207, 245, 255);)").unwrap(), [122, 207, 245, 255]);
+        assert_eq!(fill("(@transparency=50;, @color1=(10, 20, 30, 200);)").unwrap()[3], 100);
         // Per-connector styles: 0 Rectilinear overrides the diagram, 3 follows it.
         assert_eq!(crate::model::ConnectorStyle::from_vpp(0), Some(crate::model::ConnectorStyle::Rectilinear));
         assert_eq!(crate::model::ConnectorStyle::from_vpp(3), None);

@@ -27,6 +27,15 @@ Machine-readable copy: `mechanics.json` (the tests check the code against it).
 | Fit padding | w/20, h/20 per side | `v.boo.p.d()V` | `setFrame(x-w/20, y-h/20, w+2w/20, h+2h/20)` before fitting |
 | Zoom presets | 800 to 25 % | `v.brd.av.a()[String` | 800, 500, 200, 150, 100, 75, 50, 25 % |
 
+### Mouse wheel (decompiled)
+
+| What | Value | Where in the original | Rule |
+|---|---|---|---|
+| Ctrl + wheel | zoom ± 0.1 per notch, around the pointer | lib01.jar `v.ceq.lv.a(MouseWheelEvent, JScrollBar, JScrollBar)` bytecode 0-79; `v.ceq.lv.a(Point)` / `b(Point)` | modifiersEx == CTRL (128): rotation < 0 calls `a(Point)` = `b(jh_() + 0.1, point)`, rotation > 0 calls `b(Point)` = `b(jh_() - 0.1, point)`; one step per event, whatever its size |
+| Plain wheel | scrollAmount × rotation × 10 px | same method, bytecode 82-94 (`imul; bipush 10; imul`) | VisualCraft uses 30 px per notch, from Java's usual scroll amount of 3 (estimated: the OS supplies it) |
+| Shift + wheel | scrolls sideways | same method, bytecode 96-112 (`getModifiers() & 1`) | horizontal scrollbar gets the amount |
+| Dragging a connector end | the end moves to the shape it is dropped on | not decompiled; follows the person's request | dropping on empty space changes nothing, so both ends always touch a shape |
+
 ### Starting shape sizes
 
 Rule (`v.ceq.rw.a(lv, ro)`): a new shape takes its creation size
@@ -174,6 +183,13 @@ From vpplatform.jar:
   keep them inline in the class's own definition as `Child=( {ID:"name":Type {...}}, ... )`;
   those are read when there are no member rows.
 - A note's text is its `documentation_plain` when the note has no name.
+- A shape's `_fillColor` carries `@transparency=N`, a percentage taken off its alpha. Combined
+  fragments are saved with transparency 100, so they are see-through. Interaction operands are
+  never filled in the original's drawing (the person's screenshot of Sequence Diagram 1), even
+  though their colour is opaque.
+- A sequence-diagram actor (`InteractionActor`) is a stick figure with its name at y = 35 (15
+  high), then a dashed lifeline that messages attach to at their own height, like
+  `InteractionLifeLine`.
 - A connector's route is `_points="x,y;x,y;..."`: the first and middle points are offsets from
   the start shape's top-left corner and the last point is an offset from the end shape's. The
   route moves with its shapes this way. This was checked against the original's own drawing of
@@ -217,7 +233,7 @@ and the bundled Java runtime.
 
 ## Changed on purpose or estimated
 
-- Ctrl + mouse wheel zooms smoothly around the pointer (buttons and keys use the original 0.1 step).
+- Touchpad pinch and smooth (pixel) scrolling zoom smoothly around the pointer; the original has no pinch. A notched mouse wheel follows the original (see "Mouse wheel (decompiled)").
 - Deleting doesn't ask first; undo brings things back.
 - New light/dark theme with an indigo accent (99,102,241) instead of the Metal look.
 - BPMN pools start at 640x180 (the original's 80x80 is replaced by its layout code).

@@ -24,6 +24,10 @@ const ZOOM_MIN: f32 = 0.1;
 const ZOOM_MAX: f32 = 100.0;
 /// Zoom In / Zoom Out add or subtract this (v.dft.v / v.dft.w, v.boo.p.b/c).
 const ZOOM_STEP: f32 = 0.1;
+/// Pixels a mouse-wheel notch scrolls: the original scrolls getScrollAmount() * rotation * 10
+/// (v.ceq.lv.a(MouseWheelEvent, JScrollBar, JScrollBar) bytecode 82-94), with Java's usual
+/// scroll amount of 3.
+pub const WHEEL_LINE_PX: f32 = 30.0;
 const ACCENT: Color32 = Color32::from_rgb(99, 102, 241);
 
 #[derive(Clone, PartialEq)]
@@ -41,6 +45,8 @@ enum Drag {
     Marquee { start: Pos2 },
     Connect { from: u64, elem: String },
     Label { edge: u64, slot: usize, start: Pos2, orig: [f32; 2] },
+    /// Moving a connector's start (0) or end (1) to another spot or shape.
+    End { edge: u64, end: usize },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,6 +56,8 @@ enum Hit {
     Edge(u64),
     /// A connector's text: the connector and which text (0 name, 1 start end, 2 far end).
     Label(u64, usize),
+    /// The start (0) or end (1) dot of a selected connector.
+    End(u64, usize),
     Handle(u64, usize),
     Connector(u64),
 }
@@ -277,6 +285,14 @@ impl App {
             self.views.insert(id, (pan, zoom.clamp(ZOOM_MIN, ZOOM_MAX)));
         }
     }
+    /// Opens the first diagram whose name starts with `name` (for `--diagram`).
+    pub fn show_diagram(&mut self, name: &str) {
+        if let Some(i) = self.project.diagrams.iter().position(|d| d.name.starts_with(name)) {
+            self.current = i;
+            self.sel.clear();
+        }
+    }
+
     fn view(&self) -> View {
         let (pan, zoom) = self.view_state();
         View { origin: self.canvas_rect.min, pan, zoom }
@@ -788,6 +804,16 @@ impl App {
         let view = self.view();
         let tol = 6.0 / view.zoom;
         let near = |a: Pos2, px: f32| (view.to_screen(a) - view.to_screen(p)).length() < px;
+        // The end dots of a single selected connector come first: they can be dragged to another shape.
+        if self.sel.len() == 1 && self.tool == Tool::Select {
+            if let Some(path) = d.edges.iter().find(|e| e.id == self.sel[0]).and_then(|e| render::edge_path(d, e, &self.cat)) {
+                for (end, at) in [(0, path[0]), (1, path[path.len() - 1])] {
+                    if near(at, 8.0) {
+                        return Hit::End(self.sel[0], end);
+                    }
+                }
+            }
+        }
         // Handles of a single selected node come first.
         if self.sel.len() == 1 {
             if let Some(n) = d.node(self.sel[0]) {
@@ -830,6 +856,36 @@ impl App {
     fn drop_target(&self, p: Pos2) -> Option<u64> {
         let d = self.diagram()?;
         d.nodes.iter().rev().find(|n| n.rect().expand(4.0).contains(p)).map(|n| n.id)
+    }
+
+    /// Moves a connector's start (`end` 0) or end (1) to `p` on the shape `target`. The connector
+    /// keeps its bends; the moved end is stored where it was dropped, and drawing puts it on the
+    /// shape's outline, so an end always touches a shape.
+    fn move_edge_end(&mut self, id: u64, end: usize, p: Pos2, target: u64) {
+        let Some(d) = self.diagram() else { return };
+        let Some(e) = d.edges.iter().find(|e| e.id == id) else { return };
+        let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { return };
+        // The route in diagram coordinates (the same rule as `Edge::route`).
+        let mut pts: Vec<Pos2> = if e.route.len() >= 2 {
+            let n = e.route.len();
+            e.route.iter().enumerate().map(|(i, q)| (if i + 1 == n { b.rect().min } else { a.rect().min }) + vec2(q[0], q[1])).collect()
+        } else {
+            match render::edge_path(d, e, &self.cat) {
+                Some(path) => vec![path[0], path[path.len() - 1]],
+                None => return,
+            }
+        };
+        let (from, to) = if end == 0 { (target, e.to) } else { (e.from, target) };
+        let last = pts.len() - 1;
+        pts[if end == 0 { 0 } else { last }] = p;
+        let (Some(fa), Some(fb)) = (d.node(from).map(|n| n.rect().min), d.node(to).map(|n| n.rect().min)) else { return };
+        let route: Vec<[f32; 2]> = pts.iter().enumerate().map(|(i, q)| { let o = *q - if i == last { fb } else { fa }; [o.x, o.y] }).collect();
+        self.checkpoint();
+        self.update_edge(id, |e| {
+            e.from = from;
+            e.to = to;
+            e.route = route;
+        });
     }
 
     fn edge_at(&self, d: &Diagram, p: Pos2, tol: f32) -> Option<u64> {
@@ -1303,7 +1359,7 @@ impl App {
         egui::ScrollArea::vertical().id_salt("diagrams").max_height(ui.available_height() * 0.3).show(ui, |ui| {
             for (i, d) in self.project.diagrams.iter().enumerate() {
                 let fam = self.cat.diagram(&d.kind).map(|t| t.family.as_str()).unwrap_or("");
-                let r = list_row(ui, i == self.current, fam, &d.name).on_hover_text(&d.kind);
+                let r = list_row(ui, i == self.current, fam, &d.kind, &d.name).on_hover_text(&d.kind);
                 if r.clicked() {
                     select = Some(i);
                 }
@@ -1853,7 +1909,22 @@ impl App {
             // listener (see pinch.rs). "Scroll zooms" turns two-finger up/down scrolling into zoom
             // for touchpads that can't pinch.
             let (scroll, zoom_delta, hover, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos(), i.modifiers.shift));
-            let zoom_delta = zoom_delta * pinched;
+            // A mouse wheel's Ctrl + notch zooms by the original's flat step around the pointer
+            // (v.ceq.lv.a(MouseWheelEvent,..): one a(Point)/b(Point) = zoom ± 0.1 per notch).
+            let notches: f32 = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y.signum()),
+                        _ => None,
+                    })
+                    .sum()
+            });
+            let zoom_delta = if notches != 0.0 { pinched } else { zoom_delta * pinched };
+            if notches != 0.0 {
+                let (_, zoom) = self.view_state();
+                self.zoom_to(zoom + notches * ZOOM_STEP, hover);
+            }
             if zoom_delta != 1.0 {
                 self.zoom_by(zoom_delta, hover);
             } else if self.scroll_zooms && !shift && scroll.y != 0.0 {
@@ -1981,6 +2052,7 @@ impl App {
                         self.drag = Drag::Move { start: p, orig };
                     }
                     (Tool::Select, Hit::Edge(id)) => self.sel = vec![id],
+                    (Tool::Select, Hit::End(edge, end)) => self.drag = Drag::End { edge, end },
                     (Tool::Select, Hit::Label(edge, slot)) => {
                         self.sel = vec![edge];
                         let orig = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == edge)).map(|e| e.label_offsets[slot]).unwrap_or_default();
@@ -2088,6 +2160,10 @@ impl App {
                         self.undo.pop();
                     }
                 }
+                Drag::End { edge, end } => match dpos.and_then(|p| self.drop_target(p).map(|t| (p, t))) {
+                    Some((p, target)) => self.move_edge_end(edge, end, p, target),
+                    None => self.status = "Drop the arrow end on a shape: both ends must touch a shape".into(),
+                },
                 Drag::Label { edge, slot, orig, .. } => {
                     let unchanged = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == edge)).is_none_or(|e| e.label_offsets[slot] == orig);
                     if unchanged {
@@ -2149,6 +2225,7 @@ impl App {
                     Hit::Node(_) => CursorIcon::Grab,
                     Hit::Edge(_) => CursorIcon::PointingHand,
                     Hit::Label(..) => CursorIcon::Move,
+                    Hit::End(..) => CursorIcon::Crosshair,
                     Hit::None => CursorIcon::Default,
                 },
             };
@@ -2220,6 +2297,16 @@ impl App {
                     let r = Rect::from_two_pos(view.to_screen(*start), p);
                     painter.rect_filled(r, CornerRadius::ZERO, ACCENT.gamma_multiply(0.1));
                     painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                }
+            }
+            Drag::End { edge, end } => {
+                let fixed = d.edges.iter().find(|e| e.id == *edge).and_then(|e| render::edge_path(d, e, &self.cat)).map(|p| if *end == 0 { p[p.len() - 1] } else { p[0] });
+                if let (Some(p), Some(a)) = (pointer, fixed) {
+                    painter.extend(egui::Shape::dashed_line(&[view.to_screen(a), p], Stroke::new(2.0, ACCENT), 6.0, 4.0));
+                    painter.circle_filled(p, 5.0, ACCENT);
+                    if let Some(tn) = self.drop_target(view.to_diagram(p)).and_then(|t| d.node(t)) {
+                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(4), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+                    }
                 }
             }
             Drag::Connect { from, .. } => {
@@ -2551,8 +2638,66 @@ fn family_colour(f: &str) -> Color32 {
     }
 }
 
-/// A full-width, left-aligned list entry with a coloured badge for its diagram family.
-fn list_row(ui: &mut egui::Ui, selected: bool, family: &str, text: &str) -> egui::Response {
+/// A small white picture of a diagram type inside its badge: a class box for class diagrams,
+/// lifelines for sequence diagrams, an oval for use cases and so on. Types without a picture of
+/// their own show their first letter.
+fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
+    let k = kind.to_lowercase();
+    let w = Stroke::new(1.2, Color32::WHITE);
+    let c = r.center();
+    let at = |x: f32, y: f32| pos2(r.left() + r.width() * x, r.top() + r.height() * y);
+    let line = |a: Pos2, b: Pos2| p.line_segment([a, b], w);
+    let has = |words: &[&str]| words.iter().any(|x| k.contains(x));
+    if has(&["sequence", "communication", "interaction overview", "timing"]) {
+        // Two lifelines with a message between them.
+        for x in [0.3, 0.7] {
+            p.rect_filled(Rect::from_center_size(at(x, 0.24), vec2(4.0, 2.6)), CornerRadius::ZERO, Color32::WHITE);
+            line(at(x, 0.36), at(x, 0.84));
+        }
+        line(at(0.3, 0.58), at(0.7, 0.58));
+        line(at(0.7, 0.58), at(0.58, 0.48));
+    } else if has(&["use case", "requirement"]) {
+        p.add(egui::Shape::ellipse_stroke(c, vec2(r.width() * 0.36, r.height() * 0.22), w));
+    } else if has(&["activity", "business process", "bpmn", "flowchart", "process flow", "data flow"]) {
+        // A rounded action, a flow and a decision diamond.
+        p.rect_stroke(Rect::from_center_size(at(0.5, 0.26), vec2(r.width() * 0.56, r.height() * 0.24)), CornerRadius::same(2), w, StrokeKind::Middle);
+        line(at(0.5, 0.38), at(0.5, 0.54));
+        p.add(egui::Shape::closed_line(vec![at(0.5, 0.54), at(0.7, 0.7), at(0.5, 0.86), at(0.3, 0.7)], w));
+    } else if has(&["state", "machine"]) {
+        p.circle_filled(at(0.24, 0.5), 1.8, Color32::WHITE);
+        p.rect_stroke(Rect::from_center_size(at(0.62, 0.5), vec2(r.width() * 0.5, r.height() * 0.36)), CornerRadius::same(3), w, StrokeKind::Middle);
+    } else if has(&["package", "model", "profile"]) {
+        // A folder.
+        p.rect_stroke(Rect::from_min_max(at(0.2, 0.36), at(0.8, 0.8)), CornerRadius::ZERO, w, StrokeKind::Middle);
+        p.rect_stroke(Rect::from_min_max(at(0.2, 0.22), at(0.46, 0.36)), CornerRadius::ZERO, w, StrokeKind::Middle);
+    } else if has(&["component"]) {
+        p.rect_stroke(Rect::from_min_max(at(0.32, 0.2), at(0.8, 0.8)), CornerRadius::ZERO, w, StrokeKind::Middle);
+        for y in [0.36, 0.6] {
+            p.rect_filled(Rect::from_center_size(at(0.32, y), vec2(5.0, 2.6)), CornerRadius::ZERO, Color32::WHITE);
+        }
+    } else if has(&["deployment", "network", "infrastructure"]) {
+        // A 3D node box.
+        p.rect_stroke(Rect::from_min_max(at(0.2, 0.36), at(0.66, 0.8)), CornerRadius::ZERO, w, StrokeKind::Middle);
+        p.add(egui::Shape::line(vec![at(0.2, 0.36), at(0.34, 0.22), at(0.8, 0.22), at(0.8, 0.66), at(0.66, 0.8)], w));
+        line(at(0.66, 0.36), at(0.8, 0.22));
+    } else if has(&["entity relationship", "erd", "database", "data model"]) {
+        // A table with a header row.
+        p.rect_stroke(Rect::from_min_max(at(0.2, 0.22), at(0.8, 0.8)), CornerRadius::ZERO, w, StrokeKind::Middle);
+        line(at(0.2, 0.42), at(0.8, 0.42));
+        line(at(0.44, 0.42), at(0.44, 0.8));
+    } else if has(&["class", "object", "composite structure", "domain"]) {
+        // A class box with its name and member compartments.
+        p.rect_stroke(Rect::from_min_max(at(0.24, 0.2), at(0.76, 0.8)), CornerRadius::ZERO, w, StrokeKind::Middle);
+        line(at(0.24, 0.4), at(0.76, 0.4));
+        line(at(0.24, 0.6), at(0.76, 0.6));
+    } else {
+        let letter: String = kind.chars().take(1).collect();
+        p.text(c, Align2::CENTER_CENTER, letter, FontId::proportional(10.0), Color32::WHITE);
+    }
+}
+
+/// A full-width, left-aligned list entry with a badge showing its diagram type, coloured by family.
+fn list_row(ui: &mut egui::Ui, selected: bool, family: &str, kind: &str, text: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let bg = if selected {
         ACCENT.gamma_multiply(0.18)
@@ -2563,10 +2708,9 @@ fn list_row(ui: &mut egui::Ui, selected: bool, family: &str, text: &str) -> egui
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(6), bg);
-    let badge = Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
+    let badge = Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(18.0, 18.0));
     p.rect_filled(badge, CornerRadius::same(4), family_colour(family));
-    let letter: String = family.chars().take(1).collect();
-    p.text(badge.center(), Align2::CENTER_CENTER, letter, FontId::proportional(9.5), Color32::WHITE);
+    paint_kind_glyph(p, badge, kind);
     let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
     let galley = ui.painter().layout(text.to_string(), FontId::proportional(13.5), color, rect.width() - 34.0);
     let row = galley.rows.first().map(|r| r.text()).unwrap_or_default();
@@ -2756,6 +2900,8 @@ mod tests {
         assert_eq!(sheet("zoom_min").as_f64().unwrap() as f32, ZOOM_MIN);
         assert_eq!(sheet("zoom_max").as_f64().unwrap() as f32, ZOOM_MAX);
         assert_eq!(sheet("zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
+        assert_eq!(sheet("wheel_zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
+        assert_eq!(sheet("wheel_scroll_px").as_f64().unwrap() as f32, WHEEL_LINE_PX);
         let cat = Catalog::load();
         assert_eq!(sheet("diagram_types").as_u64().unwrap() as usize, cat.diagrams.len());
         assert_eq!(cat.spec("Class").size, vec2(80.0, 40.0));
@@ -2807,6 +2953,32 @@ mod tests {
         let moved = render::edge_labels(d, d.edges.iter().find(|e| e.id == id).unwrap(), &cat).into_iter().find(|l| l.slot == 0).unwrap();
         assert_eq!(moved.home, home);
         assert_eq!(moved.pos - label.pos, vec2(40.0, 30.0));
+    }
+
+    /// Dragging a selected connector's end dot onto another shape reconnects it there; the end
+    /// still lands on that shape's outline, and the dot is what the pointer picks up.
+    #[test]
+    fn connector_end_moves_to_another_shape() {
+        let mut app = App::new(None, None);
+        let cat = Catalog::load();
+        let d = app.diagram().unwrap();
+        let e = d.edges.iter().find(|e| e.from != e.to).unwrap();
+        let (id, from) = (e.id, e.from);
+        let other = d.nodes.iter().find(|n| n.id != e.from && n.id != e.to && !shapes::is_container(cat.spec(&n.elem).shape())).unwrap();
+        let (target, r) = (other.id, other.rect());
+        let tip = *render::edge_path(d, e, &cat).unwrap().last().unwrap();
+        app.sel = vec![id];
+        app.canvas_rect = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+        assert!(app.hit(tip) == Hit::End(id, 1));
+        let drop = r.center() + vec2(r.width() * 0.3, 0.0);
+        app.move_edge_end(id, 1, drop, target);
+        let d = app.diagram().unwrap();
+        let e = d.edges.iter().find(|e| e.id == id).unwrap();
+        assert_eq!((e.from, e.to), (from, target));
+        let path = render::edge_path(d, e, &cat).unwrap();
+        let p = *path.last().unwrap();
+        assert!(r.expand(0.5).contains(p) && !r.shrink(1.0).contains(p), "{p:?} is not on {r:?}");
+        assert!(p.x > r.center().x, "the end goes toward where it was dropped");
     }
 
     /// Selecting a shape opens its properties without the panel growing a little every frame.

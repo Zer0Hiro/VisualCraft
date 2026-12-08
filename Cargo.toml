@@ -21,6 +21,7 @@ raw-window-handle = "0.6"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+rustix = { version = "1", features = ["event"] }
 
 [profile.release]
 opt-level = 3

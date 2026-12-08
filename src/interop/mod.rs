@@ -311,7 +311,7 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                     let lines = n.body.lines().filter(|l| l.trim() != "--").count() as f32;
                     let parts = n.body.lines().filter(|l| l.trim() == "--").count() as f32;
                     size.y = size.y.max(30.0 + lines * 15.0 + parts * 8.0 + 10.0);
-                } else if spec.shape() != Shape::Lifeline {
+                } else if !crate::shapes::is_lifeline(spec.shape()) {
                     size.x = size.x.max((n.name.chars().count() as f32 * 7.0 + 24.0).min(260.0));
                 }
                 [0.0, 0.0, (size.x / 10.0).ceil() * 10.0, (size.y / 10.0).ceil() * 10.0]
@@ -358,7 +358,7 @@ fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog, horizontal: bool) {
     if unplaced.is_empty() {
         return;
     }
-    let is_lifeline = |elem: &str| cat.spec(elem).shape() == Shape::Lifeline;
+    let is_lifeline = |elem: &str| crate::shapes::is_lifeline(cat.spec(elem).shape());
     let lifelines: Vec<u64> = d.nodes.iter().filter(|n| unplaced.contains(&n.id) && is_lifeline(&n.elem)).map(|n| n.id).collect();
     let messages = d.edges.len() as f32;
     let mut x = 40.0;

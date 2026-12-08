@@ -196,6 +196,7 @@ pub fn node_items(node: &Node, spec: &ElementSpec, pal: &Palette, out: &mut Vec<
                 Shape::Package => (r.left() + 8.0, r.top() + 24.0, Align2::LEFT_TOP),
                 Shape::Window => (r.left() + 46.0, r.top() + 5.0, Align2::LEFT_TOP),
                 Shape::Node3D => (r.center().x - 6.0, r.top() + 18.0, Align2::CENTER_TOP),
+                Shape::ActorLifeline => (r.center().x, r.top() + shapes::ACTOR_HEAD, Align2::CENTER_TOP),
                 Shape::Lifeline => (r.center().x, r.top() + 20.0 - if kw.is_some() { LINE_H / 2.0 } else { 0.0 } - 7.0, Align2::CENTER_TOP),
                 _ => (r.center().x, r.top() + 5.0, Align2::CENTER_TOP),
             };
@@ -240,7 +241,7 @@ pub fn edge_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let pts = base_path(d, e, cat)?;
     let (a, b) = (d.node(e.from)?, d.node(e.to)?);
     // Sequence messages stay straight whatever the style.
-    if cat.spec(&a.elem).shape() == Shape::Lifeline || cat.spec(&b.elem).shape() == Shape::Lifeline {
+    if shapes::is_lifeline(cat.spec(&a.elem).shape()) || shapes::is_lifeline(cat.spec(&b.elem).shape()) {
         return Some(pts);
     }
     let routed = e.route.len() >= 2 || e.from == e.to;
@@ -347,7 +348,7 @@ fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let (ra, rb) = (a.rect(), b.rect());
     let (sa, sb) = (cat.spec(&a.elem).shape(), cat.spec(&b.elem).shape());
     // A saved route (from a .vpp) is drawn as saved; lifelines keep their own rules.
-    if e.route.len() >= 2 && sa != Shape::Lifeline && sb != Shape::Lifeline {
+    if e.route.len() >= 2 && !shapes::is_lifeline(sa) && !shapes::is_lifeline(sb) {
         let n = e.route.len();
         let mut pts: Vec<Pos2> = e.route.iter().enumerate().map(|(i, p)| (if i + 1 == n { rb.min } else { ra.min }) + vec2(p[0], p[1])).collect();
         // Both ends always land on their shapes' outlines (a saved end can sit off an oval, or
@@ -360,37 +361,37 @@ fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     if e.from == e.to {
         let x = ra.right();
         let y = ra.center().y;
-        let (y0, y1) = if sa == Shape::Lifeline {
+        let (y0, y1) = if shapes::is_lifeline(sa) {
             let y = message_y(d, e, cat).unwrap_or(ra.top() + 70.0);
             (y, y + 22.0)
         } else {
             (y - 12.0, y + 12.0)
         };
-        let x = if sa == Shape::Lifeline { ra.center().x } else { x };
+        let x = if shapes::is_lifeline(sa) { ra.center().x } else { x };
         return Some(vec![pos2(x, y0), pos2(x + 36.0, y0), pos2(x + 36.0, y1), pos2(x, y1)]);
     }
     // Sequence messages run horizontally between lifelines at a stored height.
     let (mut ca, mut cb) = (ra.center(), rb.center());
-    if sa == Shape::Lifeline && sb == Shape::Lifeline {
+    if shapes::is_lifeline(sa) && shapes::is_lifeline(sb) {
         let y = message_y(d, e, cat).unwrap_or(ra.top() + 70.0);
         ca = pos2(ra.center().x, y);
         cb = pos2(rb.center().x, y);
         return Some(vec![ca, cb]);
     }
-    if sa == Shape::Lifeline {
+    if shapes::is_lifeline(sa) {
         ca = pos2(ra.center().x, rb.center().y.clamp(ra.top() + 50.0, ra.bottom()));
     }
-    if sb == Shape::Lifeline {
+    if shapes::is_lifeline(sb) {
         cb = pos2(rb.center().x, ra.center().y.clamp(rb.top() + 50.0, rb.bottom()));
     }
-    let p0 = if sa == Shape::Lifeline { ca } else { shapes::boundary_point(sa, ra, cb) };
-    let p1 = if sb == Shape::Lifeline { cb } else { shapes::boundary_point(sb, rb, ca) };
+    let p0 = if shapes::is_lifeline(sa) { ca } else { shapes::boundary_point(sa, ra, cb) };
+    let p1 = if shapes::is_lifeline(sb) { cb } else { shapes::boundary_point(sb, rb, ca) };
     Some(vec![p0, p1])
 }
 
 /// Messages between lifelines are stacked top to bottom in the order they were drawn.
 fn message_y(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<f32> {
-    let is_lifeline = |id| d.node(id).is_some_and(|n| cat.spec(&n.elem).shape() == Shape::Lifeline);
+    let is_lifeline = |id| d.node(id).is_some_and(|n| shapes::is_lifeline(cat.spec(&n.elem).shape()));
     let idx = d.edges.iter().filter(|x| is_lifeline(x.from) && is_lifeline(x.to)).position(|x| x.id == e.id)?;
     let a = d.node(e.from)?;
     let b = d.node(e.to)?;

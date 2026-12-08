@@ -1,7 +1,7 @@
 //! Automatic placement: layers that follow the connectors (parents above children).
 //! Used by Arrange > Tidy up layout and when importing files that carry no positions.
 
-use crate::catalog::{Catalog, Head, Kind, Shape};
+use crate::catalog::{Catalog, Head, Kind};
 use crate::model::{snap, Diagram};
 use crate::shapes;
 use eframe::egui::Pos2;
@@ -18,7 +18,7 @@ pub fn movable(d: &Diagram, cat: &Catalog) -> Vec<u64> {
         .iter()
         .filter(|n| {
             let s = cat.spec(&n.elem).shape();
-            !shapes::is_container(s) && s != Shape::Lifeline
+            !shapes::is_container(s) && !shapes::is_lifeline(s)
         })
         .map(|n| n.id)
         .collect()

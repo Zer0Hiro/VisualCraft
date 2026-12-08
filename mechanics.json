@@ -387,6 +387,21 @@
       "source": "lib01.jar v.cpl.d static initializer (3 = per-connector Follow Diagram); read from DIAGRAM.DEFINITION connectorStyle in .vpp files"
     },
     {
+      "name": "wheel_zoom_step",
+      "group": "view",
+      "value": 0.1,
+      "unit": "zoom per Ctrl + wheel notch, around the pointer",
+      "source": "lib01.jar v.ceq.lv.a(MouseWheelEvent,JScrollBar,JScrollBar) bytecode 0-79 (modifiersEx==128); v.ceq.lv.a(Point)/b(Point): b(jh_() +/- 0.1d, point)"
+    },
+    {
+      "name": "wheel_scroll_px",
+      "group": "view",
+      "value": 30,
+      "unit": "pixels per wheel notch",
+      "estimated": true,
+      "source": "lib01.jar v.ceq.lv.a(MouseWheelEvent,JScrollBar,JScrollBar) bytecode 82-94: getScrollAmount()*getWheelRotation()*10; scroll amount 3 is Java's usual value (estimated)"
+    },
+    {
       "name": "connector_style_follow_diagram",
       "group": "connectors",
       "value": 3,

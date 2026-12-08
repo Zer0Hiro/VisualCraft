@@ -5,16 +5,30 @@
 //! (`zwp_pointer_gestures_v1`) on the app's own connection, from a small thread, and hand the
 //! zoom factor to the canvas each frame. Elsewhere `start` returns None and nothing changes.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Zoom gathered from pinches since the canvas last asked.
-#[derive(Clone)]
-pub struct Pinch(Arc<Mutex<f32>>);
+/// Zoom gathered from pinches since the canvas last asked. Dropping it stops the listener and
+/// waits for it, so it never reads the connection after the window has closed it.
+pub struct Pinch {
+    scale: Arc<Mutex<f32>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 
 impl Pinch {
     /// The zoom factor pinched since the last call (1.0 when there was none).
     pub fn take(&self) -> f32 {
-        std::mem::replace(&mut *self.0.lock().unwrap(), 1.0)
+        std::mem::replace(&mut *self.scale.lock().unwrap(), 1.0)
+    }
+}
+
+impl Drop for Pinch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -30,26 +44,45 @@ pub fn start(cc: &eframe::CreationContext) -> Option<Pinch> {
     // Safety: the display belongs to the window, which lives as long as the app.
     let backend = unsafe { wayland_backend::client::Backend::from_foreign_display(h.display.as_ptr().cast()) };
     let conn = wayland_client::Connection::from_backend(backend);
-    let pinch = Pinch(Arc::new(Mutex::new(1.0)));
-    let mut state = wl::State { out: pinch.clone(), ctx: cc.egui_ctx.clone(), seat: None, gestures: None, gesture: None, last: 1.0 };
+    let scale = Arc::new(Mutex::new(1.0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut state = wl::State { out: scale.clone(), ctx: cc.egui_ctx.clone(), seat: None, gestures: None, gesture: None, last: 1.0 };
     let mut queue = conn.new_event_queue();
     conn.display().get_registry(&queue.handle(), ());
-    std::thread::Builder::new()
+    let quit = stop.clone();
+    // Wait for events a little at a time (not forever) so the thread notices when to stop.
+    let thread = std::thread::Builder::new()
         .name("pinch".into())
-        .spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {})
+        .spawn(move || {
+            use rustix::event::{poll, PollFd, PollFlags, Timespec};
+            let wait = Timespec { tv_sec: 0, tv_nsec: 50_000_000 };
+            while !quit.load(Ordering::Relaxed) {
+                if queue.dispatch_pending(&mut state).is_err() || queue.flush().is_err() {
+                    return;
+                }
+                let Some(guard) = queue.prepare_read() else { continue };
+                let ready = {
+                    let fd = guard.connection_fd();
+                    poll(&mut [PollFd::new(&fd, PollFlags::IN)], Some(&wait)).unwrap_or(0) > 0
+                };
+                if ready && guard.read().is_err() {
+                    return;
+                }
+            }
+        })
         .ok()?;
-    Some(pinch)
+    Some(Pinch { scale, stop, thread: Some(thread) })
 }
 
 #[cfg(target_os = "linux")]
 mod wl {
-    use super::Pinch;
+    use std::sync::{Arc, Mutex};
     use wayland_client::protocol::{wl_pointer, wl_registry, wl_seat};
     use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
     use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_pinch_v1 as pinch, zwp_pointer_gestures_v1 as gestures};
 
     pub struct State {
-        pub out: Pinch,
+        pub out: Arc<Mutex<f32>>,
         pub ctx: eframe::egui::Context,
         pub seat: Option<wl_seat::WlSeat>,
         pub gestures: Option<gestures::ZwpPointerGesturesV1>,
@@ -89,7 +122,7 @@ mod wl {
             match ev {
                 pinch::Event::Begin { .. } => s.last = 1.0,
                 pinch::Event::Update { scale, .. } if scale > 0.0 => {
-                    *s.out.0.lock().unwrap() *= (scale / s.last) as f32;
+                    *s.out.lock().unwrap() *= (scale / s.last) as f32;
                     s.last = scale;
                     s.ctx.request_repaint();
                 }

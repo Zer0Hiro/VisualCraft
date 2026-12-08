@@ -717,7 +717,7 @@ fn class_out(d: &Diagram, cat: &Catalog) -> String {
 fn sequence_out(d: &Diagram, cat: &Catalog) -> String {
     let id = ids(d);
     let mut s = String::from("sequenceDiagram\n");
-    let mut people: Vec<&Node> = d.nodes.iter().filter(|n| d.edges.iter().any(|e| e.from == n.id || e.to == n.id) || cat.spec(&n.elem).shape() == Shape::Lifeline).collect();
+    let mut people: Vec<&Node> = d.nodes.iter().filter(|n| d.edges.iter().any(|e| e.from == n.id || e.to == n.id) || crate::shapes::is_lifeline(cat.spec(&n.elem).shape())).collect();
     people.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
     for n in &people {
         let word = if n.stereotype == "actor" || n.elem.contains("Actor") { "actor" } else { "participant" };

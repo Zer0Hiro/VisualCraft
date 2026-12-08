@@ -586,7 +586,7 @@ pub fn class_arrow_text(r: Rel) -> &'static str {
 /// Split a relationship line into (left, arrow, right, label) for class-style syntax.
 /// Handles quoted multiplicities: `A "1" *-- "many" B : has`.
 pub fn split_relation(line: &str) -> Option<(String, String, String, String, String, String)> {
-    let (main, label) = match line.find(" : ").or_else(|| line.rfind(':').filter(|&i| !line[..i].contains('"') || line[..i].matches('"').count() % 2 == 0)) {
+    let (main, label) = match line.find(" : ").or_else(|| line.rfind(':').filter(|&i| !line[..i].contains('"') || line[..i].matches('"').count().is_multiple_of(2))) {
         Some(i) => (&line[..i], line[i + 1..].trim().trim_start_matches(':').trim()),
         None => (line, ""),
     };

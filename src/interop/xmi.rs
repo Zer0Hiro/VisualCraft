@@ -251,8 +251,7 @@ fn end_xml(w: &mut Writer, id: &str, type_id: u64, label: &str, agg: &str) {
     let mut name = String::new();
     match mult_values(label) {
         Some((lo, up)) => {
-            let up_type = if up == "*" { "LiteralUnlimitedNatural" } else { "LiteralUnlimitedNatural" };
-            let _ = write!(extra, "<lowerValue xmi:type=\"uml:LiteralInteger\" xmi:id=\"{id}_lo\" value=\"{lo}\"/><upperValue xmi:type=\"uml:{up_type}\" xmi:id=\"{id}_up\" value=\"{up}\"/>");
+            let _ = write!(extra, "<lowerValue xmi:type=\"uml:LiteralInteger\" xmi:id=\"{id}_lo\" value=\"{lo}\"/><upperValue xmi:type=\"uml:LiteralUnlimitedNatural\" xmi:id=\"{id}_up\" value=\"{up}\"/>");
         }
         None if !label.is_empty() => name = format!(" name=\"{}\"", esc(label)),
         None => {}

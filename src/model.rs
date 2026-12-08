@@ -184,6 +184,9 @@ impl Diagram {
     pub fn node_mut(&mut self, id: u64) -> Option<&mut Node> {
         self.nodes.iter_mut().find(|n| n.id == id)
     }
+    pub fn edge(&self, id: u64) -> Option<&Edge> {
+        self.edges.iter().find(|e| e.id == id)
+    }
     pub fn edge_mut(&mut self, id: u64) -> Option<&mut Edge> {
         self.edges.iter_mut().find(|e| e.id == id)
     }

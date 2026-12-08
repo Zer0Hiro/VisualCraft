@@ -112,10 +112,9 @@ fn node_ref(s: &[char], i: &mut usize) -> Option<(String, Option<(String, &'stat
     let rest: String = s[*i..].iter().collect();
     let mut shape = None;
     for (open, close, elem) in BRACKETS {
-        if rest.starts_with(open) {
-            let inner = &rest[open.len()..];
-            let end = if inner.starts_with('"') {
-                inner[1..].find('"').map(|q| q + 2).and_then(|q| inner[q..].find(close).map(|c| q + c))
+        if let Some(inner) = rest.strip_prefix(open) {
+            let end = if let Some(quoted) = inner.strip_prefix('"') {
+                quoted.find('"').map(|q| q + 2).and_then(|q| inner[q..].find(close).map(|c| q + c))
             } else {
                 inner.find(close)
             };

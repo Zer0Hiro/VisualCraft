@@ -726,12 +726,10 @@ fn node_shape(n: &str) -> Shape {
         return Circle;
     }
     // Data flow diagrams.
-    if n.starts_with("YcDfd") || n.starts_with("YdDfd") {
-        if n.ends_with("Process") {
-            return Ellipse;
-        }
+    if (n.starts_with("YcDfd") || n.starts_with("YdDfd")) && n.ends_with("Process") {
+        return Ellipse;
     }
-    if n.ends_with("DataStore") || n == "DataStoreNode" && false {
+    if n.ends_with("DataStore") {
         return OpenRect;
     }
     if n.ends_with("Process") && has(n, &["Dfd", "DF"]) {

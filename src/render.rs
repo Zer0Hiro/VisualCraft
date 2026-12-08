@@ -260,7 +260,7 @@ pub fn edge_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
 fn elbow(ra: Rect, rb: Rect) -> Vec<Pos2> {
     let (ca, cb) = (ra.center(), rb.center());
     let d = cb - ca;
-    let pts = if d.x.abs() >= d.y.abs() {
+    if d.x.abs() >= d.y.abs() {
         let (x0, x1) = if d.x >= 0.0 { (ra.right(), rb.left()) } else { (ra.left(), rb.right()) };
         // Boxes side by side that overlap vertically get one straight line at the shared height.
         let (lo, hi) = (ra.top().max(rb.top()), ra.bottom().min(rb.bottom()));
@@ -279,8 +279,7 @@ fn elbow(ra: Rect, rb: Rect) -> Vec<Pos2> {
         }
         let my = (y0 + y1) / 2.0;
         vec![pos2(ca.x, y0), pos2(ca.x, my), pos2(cb.x, my), pos2(cb.x, y1)]
-    };
-    pts
+    }
 }
 
 /// A saved route with every slanted step turned into a corner.
@@ -527,13 +526,13 @@ pub struct View {
 }
 
 impl View {
-    pub fn to_screen(&self, p: Pos2) -> Pos2 {
+    pub fn to_screen(self, p: Pos2) -> Pos2 {
         self.origin + self.pan + p.to_vec2() * self.zoom
     }
-    pub fn to_diagram(&self, p: Pos2) -> Pos2 {
+    pub fn to_diagram(self, p: Pos2) -> Pos2 {
         ((p - self.origin - self.pan) / self.zoom).to_pos2()
     }
-    pub fn rect_to_screen(&self, r: Rect) -> Rect {
+    pub fn rect_to_screen(self, r: Rect) -> Rect {
         Rect::from_min_max(self.to_screen(r.min), self.to_screen(r.max))
     }
 }

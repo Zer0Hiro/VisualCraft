@@ -403,7 +403,6 @@ impl App {
             self.views.insert(id, (pan, zoom.clamp(ZOOM_MIN, ZOOM_MAX)));
         }
     }
-    /// Opens the first diagram whose name starts with `name` (for `--diagram`).
     /// Pick the first diagram whose whole name matches `pattern`, as the original's command line
     /// does: any case, `*` for any run of characters, `?` for one (see MECHANICS.md).
     pub fn show_diagram(&mut self, pattern: &str) -> bool {
@@ -972,7 +971,7 @@ impl App {
         let near = |a: Pos2, px: f32| (view.to_screen(a) - view.to_screen(p)).length() < px;
         // The end dots of a single selected connector come first: they can be dragged to another shape.
         if self.sel.len() == 1 && self.tool == Tool::Select {
-            if let Some(path) = d.edges.iter().find(|e| e.id == self.sel[0]).and_then(|e| render::edge_path(d, e, &self.cat)) {
+            if let Some(path) = d.edge(self.sel[0]).and_then(|e| render::edge_path(d, e, &self.cat)) {
                 for (end, at) in [(0, path[0]), (1, path[path.len() - 1])] {
                     if near(at, 8.0) {
                         return Hit::End(self.sel[0], end);
@@ -1029,7 +1028,7 @@ impl App {
     /// shape's outline, so an end always touches a shape.
     fn move_edge_end(&mut self, id: u64, end: usize, p: Pos2, target: u64) {
         let Some(d) = self.diagram() else { return };
-        let Some(e) = d.edges.iter().find(|e| e.id == id) else { return };
+        let Some(e) = d.edge(id) else { return };
         let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { return };
         // The route in diagram coordinates (the same rule as `Edge::route`).
         let mut pts: Vec<Pos2> = if e.route.len() >= 2 {
@@ -1293,7 +1292,7 @@ impl App {
         }
         let id = self.sel[0];
         let Some(d) = self.diagram() else { return };
-        let text = d.node(id).map(|n| n.name.clone()).or_else(|| d.edges.iter().find(|e| e.id == id).map(|e| e.name.clone()));
+        let text = d.node(id).map(|n| n.name.clone()).or_else(|| d.edge(id).map(|e| e.name.clone()));
         if let Some(t) = text {
             self.editing = Some((id, t));
         }
@@ -2056,7 +2055,7 @@ impl App {
     }
 
     fn edge_properties(&mut self, ui: &mut egui::Ui, id: u64) {
-        let Some(edge) = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == id)).cloned() else { return };
+        let Some(edge) = self.diagram().and_then(|d| d.edge(id)).cloned() else { return };
         let spec = self.cat.spec(&edge.elem);
         props_header(ui, &spec.label, 1);
         field_label(ui, "Name");
@@ -2111,7 +2110,7 @@ impl App {
         self.text_changed(r, |app| app.update_edge(id, |e| e.doc = doc));
         // Like the original's per-connector menu: "Follow Diagram" first, then the five styles.
         field_label(ui, "Style");
-        let current = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == id)).and_then(|e| e.style);
+        let current = self.diagram().and_then(|d| d.edge(id)).and_then(|e| e.style);
         let mut style = current;
         let name = |s: Option<model::ConnectorStyle>| s.map_or("Follow Diagram", |s| s.label());
         egui::ComboBox::from_id_salt(("edge-style", id)).selected_text(name(style)).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
@@ -2326,7 +2325,7 @@ impl App {
                     (Tool::Select, Hit::End(edge, end)) => self.drag = Drag::End { edge, end },
                     (Tool::Select, Hit::Label(edge, slot)) => {
                         self.sel = vec![edge];
-                        let orig = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == edge)).map(|e| e.label_offsets[slot]).unwrap_or_default();
+                        let orig = self.diagram().and_then(|d| d.edge(edge)).map(|e| e.label_offsets[slot]).unwrap_or_default();
                         self.checkpoint();
                         self.drag = Drag::Label { edge, slot, start: p, orig };
                     }
@@ -2436,7 +2435,7 @@ impl App {
                     None => self.status = "Drop the arrow end on a shape: both ends must touch a shape".into(),
                 },
                 Drag::Label { edge, slot, orig, .. } => {
-                    let unchanged = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == edge)).is_none_or(|e| e.label_offsets[slot] == orig);
+                    let unchanged = self.diagram().and_then(|d| d.edge(edge)).is_none_or(|e| e.label_offsets[slot] == orig);
                     if unchanged {
                         self.undo.pop();
                     }
@@ -2538,7 +2537,7 @@ impl App {
                     painter.circle_filled(c, 6.0, ACCENT);
                     painter.circle_stroke(c, 6.0, Stroke::new(2.0, canvas_fill(self.dark)));
                 }
-            } else if let Some(e) = d.edges.iter().find(|e| e.id == *id) {
+            } else if let Some(e) = d.edge(*id) {
                 // The connector again in teal, a little heavier, its texts teal and bold (drawn
                 // twice, half a pixel apart: the font has one weight).
                 let pal = self.palette();
@@ -2588,7 +2587,7 @@ impl App {
                 }
             }
             Drag::End { edge, end } => {
-                let fixed = d.edges.iter().find(|e| e.id == *edge).and_then(|e| render::edge_path(d, e, &self.cat)).map(|p| if *end == 0 { p[p.len() - 1] } else { p[0] });
+                let fixed = d.edge(*edge).and_then(|e| render::edge_path(d, e, &self.cat)).map(|p| if *end == 0 { p[p.len() - 1] } else { p[0] });
                 if let (Some(p), Some(a)) = (pointer, fixed) {
                     painter.extend(egui::Shape::dashed_line(&[view.to_screen(a), p], Stroke::new(2.0, ACCENT), 6.0, 4.0));
                     painter.circle_filled(p, 5.0, ACCENT);
@@ -2622,7 +2621,7 @@ impl App {
         let Some(d) = self.diagram() else { return };
         let anchor = if let Some(n) = d.node(id) {
             view.rect_to_screen(n.rect())
-        } else if let Some(path) = d.edges.iter().find(|e| e.id == id).and_then(|e| render::edge_path(d, e, &self.cat)) {
+        } else if let Some(path) = d.edge(id).and_then(|e| render::edge_path(d, e, &self.cat)) {
             let m = view.to_screen(path[0].lerp(path[path.len() - 1], 0.5));
             Rect::from_center_size(m, vec2(160.0, 24.0))
         } else {
@@ -2651,7 +2650,7 @@ impl App {
                 });
             });
         if done {
-            let old = self.diagram().and_then(|d| d.node(id).map(|n| n.name.clone()).or_else(|| d.edges.iter().find(|e| e.id == id).map(|e| e.name.clone())));
+            let old = self.diagram().and_then(|d| d.node(id).map(|n| n.name.clone()).or_else(|| d.edge(id).map(|e| e.name.clone())));
             if old.as_deref() != Some(text.as_str()) {
                 self.checkpoint();
                 if let Some(d) = self.diagram_mut() {
@@ -3002,7 +3001,6 @@ fn bold_label(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32) {
     }
 }
 
-/// A tick box: filled with a white tick when on.
 /// A tick box for a panel kept as "hidden": ticked while it shows, its shortcut on hover.
 fn toggle_shown(ui: &mut egui::Ui, hide: &mut bool, text: &str, shortcut: &str) {
     let mut shown = !*hide;
@@ -3010,6 +3008,7 @@ fn toggle_shown(ui: &mut egui::Ui, hide: &mut bool, text: &str, shortcut: &str) 
     *hide = !shown;
 }
 
+/// A tick box: filled with a white tick when on.
 fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let colour = ui.visuals().text_color();
@@ -3547,7 +3546,7 @@ mod tests {
         // Moving the text keeps its home on the connector.
         app.diagram_mut().unwrap().edge_mut(id).unwrap().label_offsets[0] = [40.0, 30.0];
         let d = app.diagram().unwrap();
-        let moved = render::edge_labels(d, d.edges.iter().find(|e| e.id == id).unwrap(), &cat).into_iter().find(|l| l.slot == 0).unwrap();
+        let moved = render::edge_labels(d, d.edge(id).unwrap(), &cat).into_iter().find(|l| l.slot == 0).unwrap();
         assert_eq!(moved.home, home);
         assert_eq!(moved.pos - label.pos, vec2(40.0, 30.0));
     }
@@ -3570,7 +3569,7 @@ mod tests {
         let drop = r.center() + vec2(r.width() * 0.3, 0.0);
         app.move_edge_end(id, 1, drop, target);
         let d = app.diagram().unwrap();
-        let e = d.edges.iter().find(|e| e.id == id).unwrap();
+        let e = d.edge(id).unwrap();
         assert_eq!((e.from, e.to), (from, target));
         let path = render::edge_path(d, e, &cat).unwrap();
         let p = *path.last().unwrap();

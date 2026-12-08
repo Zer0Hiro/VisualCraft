@@ -196,7 +196,7 @@ pub fn node_items(node: &Node, spec: &ElementSpec, pal: &Palette, out: &mut Vec<
                 Shape::Package => (r.left() + 8.0, r.top() + 24.0, Align2::LEFT_TOP),
                 Shape::Window => (r.left() + 46.0, r.top() + 5.0, Align2::LEFT_TOP),
                 Shape::Node3D => (r.center().x - 6.0, r.top() + 18.0, Align2::CENTER_TOP),
-                Shape::ActorLifeline => (r.center().x, r.top() + shapes::ACTOR_HEAD, Align2::CENTER_TOP),
+                Shape::ActorLifeline | Shape::BoundaryLifeline | Shape::ControlLifeline | Shape::EntityLifeline => (r.center().x, r.top() + shapes::ACTOR_HEAD, Align2::CENTER_TOP),
                 Shape::Lifeline => (r.center().x, r.top() + 20.0 - if kw.is_some() { LINE_H / 2.0 } else { 0.0 } - 7.0, Align2::CENTER_TOP),
                 _ => (r.center().x, r.top() + 5.0, Align2::CENTER_TOP),
             };
@@ -347,15 +347,15 @@ fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let b = d.node(e.to)?;
     let (ra, rb) = (a.rect(), b.rect());
     let (sa, sb) = (cat.spec(&a.elem).shape(), cat.spec(&b.elem).shape());
-    // A saved route (from a .vpp) is drawn as saved; lifelines keep their own rules.
-    if e.route.len() >= 2 && !shapes::is_lifeline(sa) && !shapes::is_lifeline(sb) {
+    // A saved route (from a .vpp, or a dragged end) is drawn as saved. Sequence messages too:
+    // their saved height is where the original draws them.
+    if e.route.len() >= 2 {
         let n = e.route.len();
         let mut pts: Vec<Pos2> = e.route.iter().enumerate().map(|(i, p)| (if i + 1 == n { rb.min } else { ra.min }) + vec2(p[0], p[1])).collect();
-        // Both ends always land on their shapes' outlines (a saved end can sit off an oval, or
-        // away from a shape that has since been resized): each is moved onto the outline in its
-        // own direction from the shape's centre, so an end already on the outline stays put.
-        pts[0] = shapes::boundary_point(sa, ra, pts[0]);
-        pts[n - 1] = shapes::boundary_point(sb, rb, pts[n - 1]);
+        // Both ends always land on their shapes (a saved end can sit off an oval, or away from a
+        // shape that has since been resized); see `attach_point`.
+        pts[0] = shapes::attach_point(sa, ra, pts[0]);
+        pts[n - 1] = shapes::attach_point(sb, rb, pts[n - 1]);
         return Some(pts);
     }
     if e.from == e.to {

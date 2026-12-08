@@ -14,7 +14,7 @@ pub const LIFELINE_NAME: f32 = 15.0;
 
 /// Shapes messages attach to at their own height.
 pub fn is_lifeline(shape: Shape) -> bool {
-    matches!(shape, Shape::Lifeline | Shape::ActorLifeline)
+    matches!(shape, Shape::Lifeline | Shape::ActorLifeline | Shape::BoundaryLifeline | Shape::ControlLifeline | Shape::EntityLifeline)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -480,6 +480,20 @@ pub fn outline(shape: Shape, r: Rect) -> Vec<Prim> {
             v.push(Prim::poly(rect_pts(head), Body));
             v.push(Prim::line(vec![pos2(c.x, head.bottom()), pos2(c.x, r.bottom())]).dashed());
         }
+        BoundaryLifeline | ControlLifeline | EntityLifeline => {
+            // The robustness icon (its circle centred on the lifeline), the name under it, then
+            // the dashed lifeline.
+            let icon = match shape {
+                BoundaryLifeline => Boundary,
+                ControlLifeline => Control,
+                _ => EntityIcon,
+            };
+            let head = eframe::egui::Rect::from_center_size(pos2(c.x - 6.0, r.top() + ACTOR_HEAD / 2.0), vec2(46.0, ACTOR_HEAD - 5.0));
+            v.extend(outline(icon, head));
+            if h > ACTOR_HEAD + LIFELINE_NAME {
+                v.push(Prim::line(vec![pos2(c.x, r.top() + ACTOR_HEAD + LIFELINE_NAME), pos2(c.x, r.bottom())]).dashed());
+            }
+        }
         ActorLifeline => {
             // A stick figure in the top 50 units, then the dashed lifeline down the rest.
             let fig = egui_rect(pos2(c.x - 12.0, r.top()), pos2(c.x + 12.0, r.top() + (ACTOR_HEAD).min(h)));
@@ -574,7 +588,8 @@ pub fn label_at(shape: Shape) -> LabelAt {
             LabelAt::Below
         }
         Bar | HLine | Freehand | Progress | Slider => LabelAt::Hidden,
-        Package | Frame | Group | DashedRoundRect | Node3D | Window | Lifeline | ActorLifeline | Classifier => {
+        Package | Frame | Group | DashedRoundRect | Node3D | Window | Lifeline | ActorLifeline | BoundaryLifeline
+        | ControlLifeline | EntityLifeline | Classifier => {
             LabelAt::Top
         }
         PoolH => LabelAt::LeftColumn,
@@ -601,6 +616,39 @@ pub fn is_container(shape: Shape) -> bool {
         shape,
         Package | Frame | Group | DashedRoundRect | Node3D | PoolH | PoolV | Window | SubProcess
     )
+}
+
+/// Where a saved connector end at `p` attaches to a node. Lifelines take it at its own height. A
+/// point on or near a box's edge (a .vpp message saves its ends right on a thin activation bar)
+/// goes to the nearest spot on that edge. Anything else goes onto the outline toward the shape's
+/// centre, so an end never floats in empty space.
+pub fn attach_point(shape: Shape, r: Rect, p: Pos2) -> Pos2 {
+    use Shape::*;
+    let round = matches!(
+        shape,
+        Ellipse | Circle | DashedEllipse | DoubleEllipse | InitialDot | Bullseye | CircleX | EventStart | EventIntermediate | EventEnd | Dot | HollowDot | Diamond | DoubleDiamond
+    );
+    if is_lifeline(shape) || round || !r.expand(6.0).contains(p) {
+        return boundary_point(shape, r, p);
+    }
+    if !r.contains(p) {
+        return r.clamp(p);
+    }
+    // Inside: the closest side.
+    let (l, rt, t, b) = (p.x - r.left(), r.right() - p.x, p.y - r.top(), r.bottom() - p.y);
+    let m = l.min(rt).min(t).min(b);
+    if m > 6.0 {
+        return boundary_point(shape, r, p);
+    }
+    if m == l {
+        pos2(r.left(), p.y)
+    } else if m == rt {
+        pos2(r.right(), p.y)
+    } else if m == t {
+        pos2(p.x, r.top())
+    } else {
+        pos2(p.x, r.bottom())
+    }
 }
 
 /// Where a line from `toward` meets the outline of a node at `r`.
@@ -630,7 +678,7 @@ pub fn boundary_point(shape: Shape, r: Rect, toward: Pos2) -> Pos2 {
                 rect_hit(r, c, d)
             }
         }
-        ActorLifeline => {
+        ActorLifeline | BoundaryLifeline | ControlLifeline | EntityLifeline => {
             if toward.y > r.top() + ACTOR_HEAD + LIFELINE_NAME && toward.y < r.bottom() {
                 pos2(c.x, toward.y)
             } else {

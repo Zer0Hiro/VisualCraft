@@ -363,6 +363,25 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             n.rect = Some([x, y, num(def, "width").max(10.0), num(def, "height").max(10.0)]);
             n.body = body_of(&model_id);
             n.stereotype = stereotypes_of(&model_id);
+            // A lifeline stereotyped boundary, control or entity is drawn with that icon as its head.
+            if s(e, "SHAPE_TYPE") == "InteractionLifeLine" {
+                let icon = match n.stereotype.to_ascii_lowercase().as_str() {
+                    "boundary" => Some("BoundaryInteractionLifeline"),
+                    "control" => Some("ControlInteractionLifeline"),
+                    "entity" => Some("EntityInteractionLifeline"),
+                    _ => None,
+                };
+                if let Some(icon) = icon {
+                    n.elem = icon.into();
+                    n.stereotype.clear();
+                }
+            }
+            // A caption saved hidden (an activation's or operand's) isn't drawn. A text box keeps
+            // its words: they are its content, not a caption.
+            let hidden = def.fields.get("_captionUIModel").is_some_and(|v| v.contains("@visible=F"));
+            if hidden && s(e, "SHAPE_TYPE") != "TextBox" {
+                n.name.clear();
+            }
             // Only an explicit fill counts; `background` is written for every shape, even unfilled ones.
             // Its `@transparency` is a percentage (a combined fragment is saved at 100: see-through),
             // and the original never fills an operand, whatever its colour says.
@@ -469,5 +488,23 @@ mod tests {
         assert_eq!(uc.fill, Some([122, 207, 245, 255]));
         let activity = sketches.iter().find(|s| s.kind == "Activity Diagram").unwrap();
         assert!(!activity.edges.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod debug_dump {
+    /// Prints a sequence diagram's lifelines from a real .vpp named by VPP_DEBUG (run by hand).
+    #[test]
+    #[ignore]
+    fn dump() {
+        let Ok(path) = std::env::var("VPP_DEBUG") else { return };
+        let sk = super::import(&std::fs::read(path).unwrap()).unwrap();
+        for s in sk.iter().filter(|s| s.name.starts_with("Sequence Diagram 1")) {
+            for n in &s.nodes {
+                if n.elem.contains("Life") || n.elem.contains("Actor") || n.elem.contains("Fragment") {
+                    println!("{} {:?} {:?}", n.elem, n.name, n.rect);
+                }
+            }
+        }
     }
 }

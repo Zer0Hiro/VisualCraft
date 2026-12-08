@@ -27,6 +27,14 @@ Machine-readable copy: `mechanics.json` (the tests check the code against it).
 | Fit padding | w/20, h/20 per side | `v.boo.p.d()V` | `setFrame(x-w/20, y-h/20, w+2w/20, h+2h/20)` before fitting |
 | Zoom presets | 800 to 25 % | `v.brd.av.a()[String` | 800, 500, 200, 150, 100, 75, 50, 25 % |
 
+### Sequence diagrams from a .vpp (read from the saved file)
+
+| Rule | Value | Source |
+|---|---|---|
+| Message height | the saved `_points` (offsets from the from/to shape's top-left); ends attach to the nearest edge of the activation they sit on | Message connectors' DEFINITION in a read-only .vpp; matches VP's own image export |
+| Hidden captions | `_captionUIModel @visible=F` hides the name (Activation, InteractionOperand); a TextBox keeps its words | same |
+| Lifeline heads | a lifeline stereotyped boundary/control/entity is drawn with that icon as its 35 px head, name in the 15 px below | lifeline model `stereotypes=(...)`, caption `@y=35 @height=15` |
+
 ### Mouse wheel (decompiled)
 
 | What | Value | Where in the original | Rule |

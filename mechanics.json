@@ -428,6 +428,27 @@
       "value": 1000,
       "unit": "ms",
       "source": "v.crr.p.a(KeyEvent) in vpplatform.jar: new javax.swing.Timer(1000, this), setRepeats(false); not copied (VisualCraft filters with a search box)"
+    },
+    {
+      "name": "sequence_message_height",
+      "group": "vpp import",
+      "value": "saved _points",
+      "unit": "",
+      "source": "Message connector _points in a read-only .vpp; matches VP's own image export"
+    },
+    {
+      "name": "caption_visible_flag",
+      "group": "vpp import",
+      "value": "@visible=F hides the name",
+      "unit": "",
+      "source": "_captionUIModel of Activation / InteractionOperand in a read-only .vpp"
+    },
+    {
+      "name": "lifeline_icon_head",
+      "group": "vpp import",
+      "value": 35,
+      "unit": "px",
+      "source": "InteractionLifeLine caption @y=35 @height=15; stereotypes boundary/control/entity pick the icon"
     }
   ]
 }

@@ -1117,14 +1117,14 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let (logo, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-            let c = logo.center();
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![pos2(c.x, logo.top()), pos2(logo.right(), c.y), pos2(c.x, logo.bottom()), pos2(logo.left(), c.y)],
-                ACCENT,
-                Stroke::NONE,
-            ));
-            ui.label(RichText::new("VisualCraft").strong().size(15.0));
+            let (logo, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            paint_logo(ui.painter(), logo);
+            ui.add_space(2.0);
+            let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);
+            ui.label(RichText::new("Visual").size(15.0));
+            ui.label(RichText::new("Craft").strong().size(15.0).color(ACCENT));
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_space(8.0);
             ui.add_space(6.0);
             ui.menu_button("File", |ui| self.file_menu(ui));
             ui.menu_button("Edit", |ui| self.edit_menu(ui));
@@ -2641,6 +2641,25 @@ fn family_colour(f: &str) -> Color32 {
 /// A small white picture of a diagram type inside its badge: a class box for class diagrams,
 /// lifelines for sequence diagrams, an oval for use cases and so on. Types without a picture of
 /// their own show their first letter.
+/// The app's mark: a rounded tile in the accent colour holding a tiny diagram, two boxes joined
+/// by a connector to a round node, which is what the app makes.
+fn paint_logo(p: &egui::Painter, r: Rect) {
+    let deep = Color32::from_rgb(0x3b, 0x2f, 0xc9);
+    p.rect_filled(r, 6.0, deep);
+    // A lighter diagonal half gives the tile some depth.
+    p.add(egui::Shape::convex_polygon(vec![r.left_top() + vec2(6.0, 0.0), r.right_top() - vec2(6.0, 0.0), r.right_top() + vec2(0.0, 6.0), r.left_bottom() + vec2(0.0, -6.0), r.left_top() + vec2(0.0, 6.0)], ACCENT, Stroke::NONE));
+    let s = r.width() / 24.0;
+    let at = |x: f32, y: f32| r.min + vec2(x * s, y * s);
+    let ink = Stroke::new(1.4 * s, Color32::WHITE);
+    // Connectors first, so the nodes sit on top of them.
+    p.line_segment([at(8.0, 8.0), at(16.5, 15.5)], ink);
+    p.line_segment([at(8.0, 16.0), at(16.5, 15.5)], ink);
+    p.rect_filled(Rect::from_center_size(at(7.5, 7.5), vec2(7.0 * s, 5.0 * s)), 1.5 * s, Color32::WHITE);
+    p.rect_stroke(Rect::from_center_size(at(7.5, 16.5), vec2(7.0 * s, 5.0 * s)), 1.5 * s, ink, egui::StrokeKind::Middle);
+    p.circle_filled(at(17.0, 15.5), 3.6 * s, Color32::from_rgb(0xff, 0xc8, 0x57));
+    p.circle_stroke(at(17.0, 15.5), 3.6 * s, Stroke::new(1.0 * s, Color32::WHITE));
+}
+
 fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
     let k = kind.to_lowercase();
     let w = Stroke::new(1.2, Color32::WHITE);

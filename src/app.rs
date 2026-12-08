@@ -289,10 +289,16 @@ impl App {
         }
     }
     /// Opens the first diagram whose name starts with `name` (for `--diagram`).
-    pub fn show_diagram(&mut self, name: &str) {
-        if let Some(i) = self.project.diagrams.iter().position(|d| d.name.starts_with(name)) {
-            self.current = i;
-            self.sel.clear();
+    /// Pick the first diagram whose whole name matches `pattern`, as the original's command line
+    /// does: any case, `*` for any run of characters, `?` for one (see MECHANICS.md).
+    pub fn show_diagram(&mut self, pattern: &str) -> bool {
+        match self.project.diagrams.iter().position(|d| name_matches(pattern, &d.name)) {
+            Some(i) => {
+                self.current = i;
+                self.sel.clear();
+                true
+            }
+            None => false,
         }
     }
 
@@ -3145,5 +3151,46 @@ mod tests {
         let before = app.diagram().unwrap().nodes.len();
         app.do_undo();
         assert_eq!(app.diagram().unwrap().nodes.len(), before - 1);
+    }
+}
+
+/// Whole-name match with `*` and `?`, ignoring case: the original's
+/// `v.awq.b.a(String[], v.cor.sn)` turns `?` into `.` and `*` into `.*`, anchors both ends
+/// unless the pattern starts or ends with `*`, and matches with `(?is)`.
+fn name_matches(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let n: Vec<char> = name.to_lowercase().chars().collect();
+    let (mut pi, mut ni) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some((pi, ni));
+            pi += 1;
+        } else if let Some((sp, sn)) = star {
+            pi = sp + 1;
+            ni = sn + 1;
+            star = Some((sp, sn + 1));
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == '*')
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::name_matches;
+
+    #[test]
+    fn diagram_names_match_like_the_original() {
+        assert!(name_matches("Checkout process", "checkout PROCESS"));
+        assert!(!name_matches("Checkout", "Checkout process"));
+        assert!(name_matches("Online shop*", "Online shop – classes"));
+        assert!(name_matches("*use cases", "Shopper use cases"));
+        assert!(name_matches("Shop?er*", "Shopper use cases"));
+        assert!(!name_matches("Shop?er", "Shopper use cases"));
     }
 }

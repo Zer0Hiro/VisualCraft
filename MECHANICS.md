@@ -263,3 +263,16 @@ and the bundled Java runtime.
 - BPMN pools start at 640x180 (the original's 80x80 is replaced by its layout code).
 - Element kinds without a traced size use per-family sizes in `catalog.rs`;
   notation families other than UML get their own tints.
+
+### Picking diagrams by name on the command line (decompiled)
+
+VisualCraft's `--diagram` follows Visual Paradigm's `ExportDiagramImage -diagram` option.
+
+| Rule | Value | Source | Notes |
+| --- | --- | --- | --- |
+| Pattern to regex | `?` becomes `.`, `*` becomes `.*`; other regex characters (`\ $ | ^ { + ( ) [`) are escaped | lib01 `v.awq.b.a(String[], v.cor.sn)` bytecode 144-356 | |
+| Anchors | `^` added unless the pattern starts with `*`; `$` (char 36) added unless it ends with `*` | same method, bytecode 188-268 | so a name must match whole |
+| Case | `(?is)` prefix: case-insensitive | same method, bytecode 365-386 (`Pattern.compile`, `Matcher.find`) | |
+| No match | prints `Diagram "NAME" not found.` | same method, bytecode 444-469 | VisualCraft prints the same message and stays on the first diagram |
+| All diagrams | `"*"`; `@file.txt` reads a list | `com.vp.cmd.ExportDiagramImage.a(String[])` bytecode 120-146 | VisualCraft opens one diagram, so only the first match is used |
+| Default image type | `png` (also png_with_background, jpg, svg, pdf, tiff, eps, emf) | `ExportDiagramImage.a` bytecode 49-53; `v.awr.ea.a(...)` bytecode 44-213 | |

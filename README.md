@@ -31,10 +31,10 @@ You need a recent stable [Rust](https://rustup.rs) toolchain.
 cargo run --release
 ```
 
-Open a file straight away, pick a diagram, or start in dark mode:
+Open a file straight away, pick a diagram by its whole name (any case; `*` and `?` work as wildcards, as in Visual Paradigm's command line), or start in dark mode:
 
 ```sh
-cargo run --release -- my-project.vcraft --diagram "Online shop" --dark
+cargo run --release -- my-project.vcraft --diagram "Online shop*" --dark
 ```
 
 Run the tests:
@@ -48,10 +48,10 @@ cargo test --release
 The pictures above come from the app itself:
 
 ```sh
-./target/release/visualcraft --diagram "Online shop" --screenshot docs/screenshots/class-diagram.png
+./target/release/visualcraft --diagram "Online shop*" --screenshot docs/screenshots/class-diagram.png
 ./target/release/visualcraft --diagram "Checkout process" --screenshot docs/screenshots/activity-diagram.png
 ./target/release/visualcraft --diagram "Shopper use cases" --screenshot docs/screenshots/use-case-diagram.png
-./target/release/visualcraft --dark --diagram "Online shop" --screenshot docs/screenshots/dark-mode.png
+./target/release/visualcraft --dark --diagram "Online shop*" --screenshot docs/screenshots/dark-mode.png
 ```
 
 ## Notes

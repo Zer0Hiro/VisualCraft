@@ -25,7 +25,7 @@ fn main() -> eframe::Result<()> {
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME] [--dark] [--screenshot out.png]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--screenshot out.png]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -51,7 +51,9 @@ fn main() -> eframe::Result<()> {
             app.dark = true;
         }
         if let Some(name) = &diagram {
-            app.show_diagram(name);
+            if !app.show_diagram(name) {
+                eprintln!("Diagram \"{name}\" not found.");
+            }
         }
         app.pinch = pinch::start(cc);
         cc.egui_ctx.options_mut(|o| o.input_options.line_scroll_speed = app::WHEEL_LINE_PX);

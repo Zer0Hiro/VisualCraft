@@ -107,6 +107,13 @@
       "source": "v.brd.av.a()[Ljava/lang/String;"
     },
     {
+      "name": "diagram_name_pattern",
+      "group": "command line",
+      "value": "whole name, case-insensitive, * = any run, ? = one character",
+      "unit": "rule",
+      "source": "lib01 v.awq.b.a(String[], v.cor.sn) bytecode 144-386: ? -> ., * -> .*, ^...$ unless the pattern starts/ends with *, (?is), Matcher.find"
+    },
+    {
       "name": "zoom_label",
       "group": "view",
       "value": "(int)(zoom * 100) + \"%\"",

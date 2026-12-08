@@ -442,8 +442,15 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             if !sk.has(&from) || !sk.has(&to) {
                 continue;
             }
-            let name = def.name.clone().unwrap_or_else(|| model_name(&s(e, "MODEL_ELEMENT_ID")));
-            let edge = sk.edge(&s(e, "SHAPE_TYPE"), &from, &to, &name);
+            let model_id = s(e, "MODEL_ELEMENT_ID");
+            let name = def.name.clone().unwrap_or_else(|| model_name(&model_id));
+            let mut shape = s(e, "SHAPE_TYPE");
+            // A message is drawn by its saved type: a reply dashed, a send with an open arrow...
+            if shape == "Message" {
+                let action = model_by_id.get(model_id.as_str()).and_then(|m| parse_def(&s(m, "DEFINITION")).fields.get("actionType").and_then(|v| inline_children(v).into_iter().next())).map(|(t, _)| t);
+                shape = super::message_tool(action.as_deref().unwrap_or("")).to_string();
+            }
+            let edge = sk.edge(&shape, &from, &to, &name);
             edge.route = def.fields.get("_points").map(|v| route(v)).unwrap_or_default();
             // A connector's own `connectorStyle`; 3 ("Follow Diagram") and unknown numbers follow the diagram.
             edge.style = def.fields.get("connectorStyle").and_then(|v| v.trim_matches('"').parse().ok()).and_then(crate::model::ConnectorStyle::from_vpp);
@@ -537,6 +544,11 @@ mod debug_dump {
     fn dump() {
         let Ok(path) = std::env::var("VPP_DEBUG") else { return };
         let sk = super::import(&std::fs::read(path).unwrap()).unwrap();
+        let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        for e in sk.iter().flat_map(|s| &s.edges).filter(|e| e.elem.contains("Message")) {
+            *kinds.entry(e.elem.clone()).or_default() += 1;
+        }
+        println!("messages: {kinds:?}");
         for s in sk.iter().filter(|s| s.name.starts_with("Sequence Diagram 1")) {
             for n in &s.nodes {
                 if n.elem.contains("Life") || n.elem.contains("Actor") || n.elem.contains("Fragment") {

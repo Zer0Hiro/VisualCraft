@@ -364,6 +364,11 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
                     }
                 }
                 "Message" => {
+                    // Saved as `actionType={id:"Call":ActionTypeCall {...}}`, the model named after its type.
+                    if let Some(action) = super::message_action(&e.elem) {
+                        let name = action.trim_start_matches("ActionType");
+                        mf.push(("actionType", format!("{{{}}}", def(&ids.next(), name, action, &[("_modelEditable", "T".to_string())]))));
+                    }
                     for (k, m, dir) in [("from", fm, 0), ("to", tm, 1)] {
                         let ef = vec![("_modelEditable", "T".to_string()), ("Direction", dir.to_string()), ("EndModelElement", end(m))];
                         mf.push((k, format!("{{{}}}", def(&ids.next(), "", "MessageEnd", &ef))));
@@ -548,6 +553,26 @@ mod tests {
         assert_eq!(class(&back), class(&p));
         let cust = |pr: &Project| pr.diagrams[0].nodes.iter().find(|n| n.name == "Customer").map(|n| n.body.clone()).unwrap();
         assert_eq!(cust(&back), cust(&p));
+    }
+
+    #[test]
+    fn message_types_survive_a_vpp() {
+        let cat = Catalog::load();
+        let dir = std::env::temp_dir().join(format!("visualcraft-msg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mmd = dir.join("seq.mmd");
+        std::fs::write(&mmd, "sequenceDiagram\n  A->>B: ask()\n  B-->>A: answer\n").unwrap();
+        let mut p = super::super::import(&mmd, &cat).unwrap();
+        p.diagrams[0].edges[0].elem = "SendMessage".into();
+        let vpp = dir.join("seq.vpp");
+        write(&p, &cat, &vpp).unwrap();
+        let back = super::super::import(&vpp, &cat);
+        if let Ok(keep) = std::env::var("VPP_KEEP") {
+            std::fs::copy(&vpp, keep).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let elems: Vec<String> = back.unwrap().diagrams[0].edges.iter().map(|e| e.elem.clone()).collect();
+        assert_eq!(elems, ["SendMessage", "ReturnMessage"]);
     }
 }
 

@@ -1912,9 +1912,18 @@ impl App {
             choices.insert(0, edge.elem.clone());
         }
         let mut chosen = edge.elem.clone();
-        egui::ComboBox::from_id_salt(("edge-type", id)).selected_text(&spec.label).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
-            for c in &choices {
-                ui.selectable_value(&mut chosen, c.clone(), self.cat.spec(c).label);
+        // A message offers the original's message types, under its names (see MECHANICS.md).
+        let message = interop::MESSAGE_TYPES.iter().find(|(_, t, _)| *t == edge.elem);
+        let shown = message.map_or(spec.label.clone(), |(label, _, _)| label.to_string());
+        egui::ComboBox::from_id_salt(("edge-type", id)).selected_text(shown).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
+            if message.is_some() {
+                for (label, tool, _) in interop::MESSAGE_TYPES {
+                    ui.selectable_value(&mut chosen, tool.to_string(), label);
+                }
+            } else {
+                for c in &choices {
+                    ui.selectable_value(&mut chosen, c.clone(), self.cat.spec(c).label);
+                }
             }
         });
         if chosen != edge.elem {

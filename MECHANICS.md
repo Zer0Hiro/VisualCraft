@@ -276,3 +276,15 @@ VisualCraft's `--diagram` follows Visual Paradigm's `ExportDiagramImage -diagram
 | No match | prints `Diagram "NAME" not found.` | same method, bytecode 444-469 | VisualCraft prints the same message and stays on the first diagram |
 | All diagrams | `"*"`; `@file.txt` reads a list | `com.vp.cmd.ExportDiagramImage.a(String[])` bytecode 120-146 | VisualCraft opens one diagram, so only the first match is used |
 | Default image type | `png` (also png_with_background, jpg, svg, pdf, tiff, eps, emf) | `ExportDiagramImage.a` bytecode 49-53; `v.awr.ea.a(...)` bytecode 44-213 | |
+
+### Message types (decompiled)
+
+| Rule | Value | Source | Notes |
+| --- | --- | --- | --- |
+| Message Type menu | Unspecified, Call, Uninterpreted, Send, Reply, Destroy, Terminate | lib01 `v.dmb.qi.d(MouseEvent)` bytecode 26-91 (labels) and 146-190 (types) | paired by index with "", ActionTypeCall, ActionTypeUninterpreted, ActionTypeSend, ActionTypeReturn, ActionTypeDestroy, ActionTypeTerminate. The properties panel's Type list shows these for a message |
+| Create message | ActionTypeCreate | lib01 `v.cij.dk.b()` bytecode 3555-3621 | in the model list, not in the menu |
+| Saved as | `actionType={id:"Call":ActionTypeCall {...}}` inside the Message model | read from a project VP opens; VP's own `ExportDiagramImage` opened a file written this way and drew the reply dashed | the model's name is the type without "ActionType" |
+| Every message tool | one drawing class, `v.cot.gv` | vpplatform `v.mm.initDiagramElementClassTable` (CallMessage ... SequenceTypeMessage all register `v.cot.gv`) | so the type lives in the model, not the shape |
+
+- When reading a .vpp, a message takes the palette tool for its `actionType`, so replies are dashed. G11_Assignment2.vpp now reads as 144 Call and 42 Reply messages, matching its 144 ActionTypeCall and 42 ActionTypeReturn.
+- Unknown: VP drew a Send message written this way with a filled arrowhead. The arrowhead probably comes from the message's `type` field (2, 3 and 4 appear in saved projects), which isn't decoded yet.

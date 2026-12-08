@@ -107,6 +107,13 @@
       "source": "v.brd.av.a()[Ljava/lang/String;"
     },
     {
+      "name": "message_types",
+      "group": "sequence",
+      "value": "Unspecified:-, Call:ActionTypeCall, Uninterpreted:ActionTypeUninterpreted, Send:ActionTypeSend, Reply:ActionTypeReturn, Destroy:ActionTypeDestroy, Terminate:ActionTypeTerminate",
+      "unit": "menu label : saved actionType",
+      "source": "lib01 v.dmb.qi.d(MouseEvent) bytecode 26-91 labels, 146-190 ActionType names, paired by index"
+    },
+    {
       "name": "diagram_name_pattern",
       "group": "command line",
       "value": "whole name, case-insensitive, * = any run, ? = one character",

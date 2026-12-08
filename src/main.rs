@@ -56,7 +56,11 @@ fn main() -> eframe::Result<()> {
             }
         }
         app.pinch = pinch::start(cc);
-        cc.egui_ctx.options_mut(|o| o.input_options.line_scroll_speed = app::WHEEL_LINE_PX);
+        // Ctrl + and Ctrl - zoom the diagram; the interface size is a setting, not a key.
+        cc.egui_ctx.options_mut(|o| {
+            o.input_options.line_scroll_speed = app::WHEEL_LINE_PX;
+            o.zoom_with_keyboard = false;
+        });
         Ok(Box::new(app))
     }))
 }

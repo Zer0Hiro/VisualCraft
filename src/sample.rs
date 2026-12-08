@@ -51,8 +51,163 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// Bigger examples, written in PlantUML and laid out by the importer.
+const LIBRARY_CLASSES: &str = "@startuml
+abstract class Item {
+  - id : String
+  - title : String
+  - year : int
+  + isAvailable() : bool
+}
+class Book {
+  - isbn : String
+  - pages : int
+}
+class Magazine {
+  - issue : int
+}
+class DVD {
+  - minutes : int
+}
+class Copy {
+  - barcode : String
+  - shelf : String
+  + checkOut(m : Member) : Loan
+}
+class Member {
+  - name : String
+  - email : String
+  - joined : Date
+  + borrow(c : Copy) : Loan
+  + reserve(i : Item) : Reservation
+}
+class Loan {
+  - start : Date
+  - due : Date
+  - returned : Date
+  + isOverdue() : bool
+  + fine() : Money
+}
+class Reservation {
+  - placed : Date
+  + notify() : void
+}
+class Librarian {
+  - staffNo : String
+  + approve(l : Loan) : void
+}
+class Branch {
+  - name : String
+  - address : String
+}
+interface Notifier {
+  + send(to : Member, text : String) : void
+}
+class EmailNotifier {
+  + send(to : Member, text : String) : void
+}
+enum LoanStatus {
+  ACTIVE
+  RETURNED
+  OVERDUE
+}
+Item <|-- Book
+Item <|-- Magazine
+Item <|-- DVD
+Item \"1\" *-- \"1..*\" Copy : copies
+Branch \"1\" o-- \"*\" Copy : holds
+Member \"1\" -- \"0..*\" Loan : borrows
+Copy \"1\" -- \"0..*\" Loan
+Member \"1\" -- \"0..*\" Reservation : places
+Reservation \"*\" -- \"1\" Item
+Librarian \"*\" -- \"1\" Branch : works at
+Loan ..> LoanStatus
+Notifier <|.. EmailNotifier
+Reservation ..> Notifier : uses
+@enduml";
+
+const LOAN_SEQUENCE: &str = "@startuml
+actor Member
+boundary KioskUI
+control LoanController
+entity Catalog
+entity LoanRepo
+database Database
+Member -> KioskUI : scanCard(cardNo)
+KioskUI -> LoanController : identify(cardNo)
+LoanController -> Database : findMember(cardNo)
+Database --> LoanController : member
+LoanController --> KioskUI : welcome(member)
+Member -> KioskUI : scanItem(barcode)
+KioskUI -> LoanController : borrow(barcode)
+LoanController -> Catalog : findCopy(barcode)
+Catalog -> Database : query(barcode)
+Database --> Catalog : copy
+Catalog --> LoanController : copy
+LoanController -> LoanRepo : create(member, copy)
+LoanRepo -> Database : insert(loan)
+Database --> LoanRepo : ok
+LoanRepo --> LoanController : loan
+LoanController --> KioskUI : receipt(loan)
+KioskUI --> Member : printReceipt()
+@enduml";
+
+const RETURN_ACTIVITY: &str = "@startuml
+start
+:Scan returned item;
+if (Item found?) then (yes)
+  :Close the loan;
+  if (Returned late?) then (yes)
+    :Calculate fine;
+    :Add fine to member account;
+  else (no)
+  endif
+  if (Item reserved?) then (yes)
+    :Hold item for next member;
+    :Send pickup notice;
+  else (no)
+    :Return item to shelf;
+  endif
+else (no)
+  :Ask staff to check the item;
+endif
+:Print return receipt;
+stop
+@enduml";
+
+/// Move each shape to where `at` says (by shape and position in the list), keeping its size.
+fn place(d: &mut Diagram, at: impl Fn(&Node, usize) -> Option<(f32, f32)>) {
+    for i in 0..d.nodes.len() {
+        if let Some((x, y)) = at(&d.nodes[i], i) {
+            d.nodes[i].rect[0] = x;
+            d.nodes[i].rect[1] = y;
+        }
+    }
+}
+
 pub fn sample_project(cat: &Catalog) -> Project {
-    let mut p = Project { name: "Sample project".into(), diagrams: vec![], next_id: 0 };
+    let big = [
+        ("Library system – classes", LIBRARY_CLASSES),
+        ("Borrowing a book – sequence", LOAN_SEQUENCE),
+        ("Returning a book – activity", RETURN_ACTIVITY),
+    ];
+    let mut p = crate::interop::plantuml_project("Sample project", &big, cat).expect("the bigger examples are valid PlantUML");
+    let bigger = p.diagrams.len();
+    // Tidier than the automatic layout: classes in three rows, the activity in two columns.
+    let classes = [
+        ("Librarian", 40.0, 40.0), ("Member", 300.0, 40.0), ("Reservation", 620.0, 40.0), ("Notifier", 840.0, 40.0),
+        ("Branch", 70.0, 240.0), ("Loan", 340.0, 240.0), ("Item", 600.0, 240.0), ("EmailNotifier", 840.0, 240.0),
+        ("LoanStatus", 60.0, 460.0), ("Copy", 280.0, 460.0), ("Book", 560.0, 460.0), ("Magazine", 710.0, 460.0), ("DVD", 850.0, 460.0),
+    ];
+    place(&mut p.diagrams[0], |n, _| classes.iter().find(|(name, _, _)| *name == n.name).map(|(_, x, y)| (*x, *y)));
+    // In the importer's order: start, scan, found?, close, late?, fine, add fine, merge, reserved?,
+    // hold, notice, shelf, merge, ask staff, merge, receipt, end.
+    let steps = [
+        (365.0, 20.0), (305.0, 90.0), (325.0, 200.0), (315.0, 290.0), (315.0, 400.0), (555.0, 470.0), (515.0, 570.0), (360.0, 680.0), (315.0, 770.0),
+        (520.0, 850.0), (545.0, 950.0), (295.0, 850.0), (360.0, 1050.0), (770.0, 1130.0), (360.0, 1140.0), (295.0, 1220.0), (365.0, 1320.0),
+    ];
+    place(&mut p.diagrams[2], |_, i| steps.get(i).copied());
+    p.diagrams[2].connectors = crate::model::ConnectorStyle::Rectilinear;
 
     let mut b = Builder::new(&mut p, cat, "Online shop – domain model", "Class Diagram");
     let customer = b.node("Class", "Customer", 80.0, 60.0, Some("- name : String\n- email : String\n--\n+ placeOrder() : Order"), Some((200.0, 120.0)));
@@ -99,6 +254,8 @@ pub fn sample_project(cat: &Catalog) -> Project {
     b.edge("Include", buy, login, "", ("", ""));
     b.finish();
 
+    // The small, hand-placed diagrams come first; the bigger ones follow.
+    p.diagrams.rotate_left(bigger);
     p
 }
 

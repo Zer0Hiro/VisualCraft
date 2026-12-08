@@ -286,6 +286,19 @@ fn default_connector(cat: &Catalog, kind: &str) -> String {
 }
 
 /// Turn sketches into a project: give out ids, pick diagram types, place unplaced shapes.
+/// Diagrams written in PlantUML, each given its title, laid out like an import (the sample
+/// project's bigger examples).
+pub fn plantuml_project(name: &str, parts: &[(&str, &str)], cat: &Catalog) -> Result<Project, String> {
+    let mut sketches = vec![];
+    for (title, text) in parts {
+        for mut s in plantuml::import(text)? {
+            s.name = title.to_string();
+            sketches.push(s);
+        }
+    }
+    Ok(finish(name.into(), sketches, cat))
+}
+
 pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
     let mut p = Project { name, diagrams: vec![], next_id: 0 };
     for s in sketches.into_iter().filter(|s| !s.is_empty()) {

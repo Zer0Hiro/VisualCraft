@@ -10,8 +10,10 @@ It draws UML, BPMN, flowcharts and more, and can open and save Visual Paradigm p
 | Class diagram | Activity / process diagram |
 | --- | --- |
 | ![Class diagram](docs/screenshots/class-diagram.png) | ![Activity diagram](docs/screenshots/activity-diagram.png) |
-| **Use case diagram** | **Dark mode** |
-| ![Use case diagram](docs/screenshots/use-case-diagram.png) | ![Dark mode](docs/screenshots/dark-mode.png) |
+| **Sequence diagram** | **Dark mode** |
+| ![Sequence diagram](docs/screenshots/sequence-diagram.png) | ![Dark mode](docs/screenshots/dark-mode.png) |
+| **Use case diagram** | |
+| ![Use case diagram](docs/screenshots/use-case-diagram.png) | |
 
 ## Features
 
@@ -22,6 +24,7 @@ It draws UML, BPMN, flowcharts and more, and can open and save Visual Paradigm p
 - **Light and dark themes**, in a flat, edge-to-edge layout: white panels parted by hairlines, a light dotted canvas and a teal selection colour.
 - **Open**: VisualCraft projects (`.vcraft`), Visual Paradigm (`.vpp`), Mermaid, PlantUML, draw.io / diagrams.net, UML XMI and Graphviz DOT.
 - **Save and export**: VisualCraft project, Visual Paradigm project (`.vpp`, all diagrams), PNG, SVG, Mermaid, PlantUML, draw.io, XMI and DOT.
+- **Settings** (gear button or View → Settings…): theme (System, Light, Dark), interface size (80–200 %), grid size and snapping, connector style for new diagrams, show or hide the sidebar (`Ctrl B`) and the properties panel (`Ctrl Alt B`), reopen the last project at start, and autosave for VisualCraft projects.
 
 ## Build and run
 
@@ -45,13 +48,14 @@ cargo test --release
 
 ## Making the screenshots
 
-The pictures above come from the app itself:
+The pictures above come from the app itself, taken with the window filling a 2880×1800 screen:
 
 ```sh
-./target/release/visualcraft --diagram "Online shop*" --screenshot docs/screenshots/class-diagram.png
-./target/release/visualcraft --diagram "Checkout process" --screenshot docs/screenshots/activity-diagram.png
+./target/release/visualcraft --diagram "Library*" --screenshot docs/screenshots/class-diagram.png
+./target/release/visualcraft --diagram "Returning*" --screenshot docs/screenshots/activity-diagram.png
+./target/release/visualcraft --diagram "Borrowing*" --screenshot docs/screenshots/sequence-diagram.png
 ./target/release/visualcraft --diagram "Shopper use cases" --screenshot docs/screenshots/use-case-diagram.png
-./target/release/visualcraft --dark --diagram "Online shop*" --screenshot docs/screenshots/dark-mode.png
+./target/release/visualcraft --dark --diagram "Borrowing*" --screenshot docs/screenshots/dark-mode.png
 ```
 
 ## Notes

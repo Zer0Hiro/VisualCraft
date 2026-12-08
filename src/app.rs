@@ -121,6 +121,9 @@ pub struct App {
     rename_diagram: Option<(usize, String)>,
     pub dark: bool,
     show_props: bool,
+    /// The diagrams sidebar on the left and the properties panel on the right can be hidden.
+    hide_left: bool,
+    hide_right: bool,
     show_grid: bool,
     snap: bool,
     status: String,
@@ -156,6 +159,19 @@ pub struct App {
     settings_open: bool,
     /// The settings as last saved, to notice changes.
     prefs: Prefs,
+    /// Follow the system's light or dark theme.
+    system_theme: bool,
+    /// Interface size (egui zoom factor).
+    ui_scale: f32,
+    /// Grid spacing in diagram units.
+    grid: f32,
+    /// Connector style new diagrams start with.
+    new_connectors: model::ConnectorStyle,
+    /// Open the last project again at start.
+    reopen_last: bool,
+    /// Autosave interval in minutes (0 is off), and when the last autosave was.
+    autosave_minutes: u32,
+    last_autosave: f64,
 }
 
 impl App {
@@ -180,6 +196,8 @@ impl App {
             rename_diagram: None,
             dark: false,
             show_props: false,
+            hide_left: false,
+            hide_right: false,
             show_grid: false,
             snap: false,
             status,
@@ -206,12 +224,24 @@ impl App {
             new_detail: String::new(),
             settings_open: false,
             prefs: Prefs::default(),
+            system_theme: false,
+            ui_scale: 1.0,
+            grid: GRID,
+            new_connectors: model::ConnectorStyle::default(),
+            reopen_last: false,
+            autosave_minutes: 0,
+            last_autosave: 0.0,
         };
         // Your settings from last time; pictures for checks and tests use the defaults.
-        if !cfg!(test) && app.screenshot_path.is_none() {
+        let own_settings = !cfg!(test) && app.screenshot_path.is_none();
+        if own_settings {
             app.set_prefs(load_prefs());
         }
         app.prefs = app.current_prefs();
+        let open = open.or_else(|| {
+            let last = app.recent.first().filter(|p| p.exists()).cloned();
+            last.filter(|_| own_settings && app.reopen_last)
+        });
         if let Some(p) = open {
             app.run_pending(Pending::Open(Some(p)));
         }
@@ -221,40 +251,112 @@ impl App {
     // ----- settings ------------------------------------------------------
 
     fn current_prefs(&self) -> Prefs {
-        Prefs { dark: self.dark, show_grid: self.show_grid, snap: self.snap, show_props: self.show_props, scroll_zooms: self.scroll_zooms }
+        Prefs {
+            dark: self.dark,
+            system_theme: self.system_theme,
+            ui_scale: self.ui_scale,
+            show_grid: self.show_grid,
+            snap: self.snap,
+            grid: self.grid,
+            show_props: self.show_props,
+            hide_left: self.hide_left,
+            hide_right: self.hide_right,
+            scroll_zooms: self.scroll_zooms,
+            new_connectors: self.new_connectors,
+            reopen_last: self.reopen_last,
+            autosave_minutes: self.autosave_minutes,
+        }
     }
 
     fn set_prefs(&mut self, p: Prefs) {
-        (self.dark, self.show_grid, self.snap, self.show_props, self.scroll_zooms) = (p.dark, p.show_grid, p.snap, p.show_props, p.scroll_zooms);
+        (self.dark, self.system_theme, self.ui_scale, self.show_grid, self.snap, self.grid) = (p.dark, p.system_theme, p.ui_scale, p.show_grid, p.snap, p.grid);
+        (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
+        (self.hide_left, self.hide_right) = (p.hide_left, p.hide_right);
+        // A size or grid from a newer or edited file falls back to a sensible one.
+        if !(0.5..=3.0).contains(&self.ui_scale) {
+            self.ui_scale = 1.0;
+        }
+        if !(1.0..=200.0).contains(&self.grid) {
+            self.grid = GRID;
+        }
     }
 
     /// The Settings window. Changes apply at once and are remembered for next time.
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).default_width(340.0).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
+            // A label on the left, its control on the right.
+            let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| add(ui));
+                });
+            };
             section(ui, "Appearance");
-            ui.horizontal(|ui| {
-                ui.label("Theme");
-                ui.add_space(12.0);
-                for (dark, label) in [(false, "Light"), (true, "Dark")] {
-                    let on = self.dark == dark;
+            row(ui, "Theme", &mut |ui| {
+                for (system, dark, label) in [(true, false, "System"), (false, true, "Dark"), (false, false, "Light")] {
+                    let on = self.system_theme == system && (system || self.dark == dark);
                     if ui.add(egui::Button::selectable(on, label)).clicked() {
-                        self.dark = dark;
+                        self.system_theme = system;
+                        if !system {
+                            self.dark = dark;
+                        }
                     }
                 }
+            });
+            row(ui, "Interface size", &mut |ui| {
+                let label = |s: f32| format!("{}%", (s * 100.0).round() as i32);
+                egui::ComboBox::from_id_salt("ui-scale").selected_text(label(self.ui_scale)).width(90.0).icon(chevron).show_ui(ui, |ui| {
+                    for s in UI_SCALES {
+                        ui.selectable_value(&mut self.ui_scale, s, label(s));
+                    }
+                });
             });
             ui.add_space(8.0);
             section(ui, "Canvas");
             check(ui, &mut self.show_grid, "Show grid");
             check(ui, &mut self.snap, "Snap to grid");
+            row(ui, "Grid size", &mut |ui| {
+                egui::ComboBox::from_id_salt("grid-size").selected_text(format!("{}", self.grid)).width(90.0).icon(chevron).show_ui(ui, |ui| {
+                    for g in GRID_SIZES {
+                        ui.selectable_value(&mut self.grid, g, format!("{g}"));
+                    }
+                });
+            });
+            row(ui, "New diagrams' connectors", &mut |ui| {
+                egui::ComboBox::from_id_salt("new-connectors").selected_text(self.new_connectors.label()).width(150.0).icon(chevron).show_ui(ui, |ui| {
+                    for c in model::ConnectorStyle::ALL {
+                        ui.selectable_value(&mut self.new_connectors, c, c.label());
+                    }
+                });
+            });
+            toggle_shown(ui, &mut self.hide_left, "Show the sidebar", "Ctrl B");
+            toggle_shown(ui, &mut self.hide_right, "Show the properties panel", "Ctrl Alt B");
             check(ui, &mut self.show_props, "Always show the properties panel");
+            ui.add_space(8.0);
+            section(ui, "Files");
+            check(ui, &mut self.reopen_last, "Open the last project at start");
+            row(ui, "Autosave", &mut |ui| {
+                let label = |m: u32| if m == 0 { "Off".to_string() } else { format!("Every {m} min") };
+                egui::ComboBox::from_id_salt("autosave").selected_text(label(self.autosave_minutes)).width(120.0).icon(chevron).show_ui(ui, |ui| {
+                    for m in AUTOSAVE_MINUTES {
+                        ui.selectable_value(&mut self.autosave_minutes, m, label(m));
+                    }
+                });
+            });
+            ui.label(RichText::new("Autosave writes VisualCraft projects that already have a file; Visual Paradigm (.vpp) files are only written when you save.").size(12.0).weak());
             ui.add_space(8.0);
             section(ui, "Touchpad and mouse");
             check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
             ui.add_space(8.0);
-            if ui.button("Reset to defaults").clicked() {
-                self.set_prefs(Prefs::default());
-            }
+            ui.horizontal(|ui| {
+                if ui.button("Reset to defaults").clicked() {
+                    self.set_prefs(Prefs::default());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(concat!("VisualCraft ", env!("CARGO_PKG_VERSION"))).size(12.0).weak());
+                });
+            });
         });
         self.settings_open = open;
         let now = self.current_prefs();
@@ -344,7 +446,7 @@ impl App {
 
     fn snap_v(&self, v: f32) -> f32 {
         if self.snap {
-            model::snap(v, GRID)
+            model::snap(v, self.grid)
         } else {
             v
         }
@@ -385,7 +487,7 @@ impl App {
             Pending::New => {
                 let mut p = Project { name: "Untitled project".into(), diagrams: vec![], next_id: 0 };
                 let id = p.new_id();
-                p.diagrams.push(Diagram::new(id, "Class Diagram 1".into(), "Class Diagram".into()));
+                p.diagrams.push(Diagram { connectors: self.new_connectors, ..Diagram::new(id, "Class Diagram 1".into(), "Class Diagram".into()) });
                 self.replace_project(p, None);
                 self.status = "New project".into();
             }
@@ -525,6 +627,27 @@ impl App {
         }
     }
 
+    /// Write a VisualCraft project that already has a file, every `autosave_minutes` while it
+    /// has unsaved changes. A .vpp is left alone: writing one replaces the whole file.
+    fn autosave(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if self.autosave_minutes == 0 || !self.dirty() {
+            self.last_autosave = now;
+            return;
+        }
+        let ours = self.path.as_ref().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(FILE_EXTENSION))).cloned();
+        if let Some(path) = ours {
+            if now - self.last_autosave >= self.autosave_minutes as f64 * 60.0 {
+                self.last_autosave = now;
+                if self.write_project(path) {
+                    self.status = "Autosaved".into();
+                }
+            }
+        }
+        // Wake up to save even when nothing else is happening.
+        ctx.request_repaint_after(std::time::Duration::from_secs(30));
+    }
+
     fn after_save(&mut self, then: Pending) {
         if matches!(then, Pending::Quit) {
             self.close_now = true;
@@ -613,7 +736,7 @@ impl App {
         if spec.shape() == Shape::Classifier {
             // The original starts small and fits the shape to its text; do the same.
             let longest = node.body.lines().chain(std::iter::once(node.name.as_str())).map(|l| l.chars().count()).max().unwrap_or(0);
-            let up = |v: f32| (v / GRID).ceil() * GRID;
+            let up = |v: f32| (v / self.grid).ceil() * self.grid;
             node.rect[2] = node.rect[2].max(up(longest as f32 * 7.0 + 20.0));
             node.rect[3] = node.rect[3].max(up(render::min_height(&node, &spec)));
         }
@@ -775,7 +898,7 @@ impl App {
             return;
         }
         let origin = d.bounds().map(|b| b.min).unwrap_or(pos2(40.0, 40.0));
-        let placed = layout::layered(d, &self.cat, &movable, origin, GRID, false);
+        let placed = layout::layered(d, &self.cat, &movable, origin, self.grid, false);
         self.checkpoint();
         if let Some(d) = self.diagram_mut() {
             for (id, x, y) in placed {
@@ -938,6 +1061,15 @@ impl App {
     /// One frame of the whole window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if self.system_theme {
+            if let Some(theme) = ctx.system_theme() {
+                self.dark = theme == egui::Theme::Dark;
+            }
+        }
+        if ctx.zoom_factor() != self.ui_scale {
+            ctx.set_zoom_factor(self.ui_scale);
+        }
+        self.autosave(&ctx);
         if self.style_applied != Some(self.dark) {
             apply_style(&ctx, self.dark);
             self.style_applied = Some(self.dark);
@@ -967,9 +1099,11 @@ impl App {
         let flat = |left: i8, right: i8, top: i8, bottom: i8| egui::Frame::new().fill(panel_fill(dark)).inner_margin(egui::Margin { left, right, top, bottom });
         egui::Panel::top("menu").show_separator_line(true).frame(flat(14, 10, 0, 0)).exact_size(44.0).show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("status").show_separator_line(true).frame(flat(12, 10, 0, 0)).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("left").show_separator_line(true).frame(flat(8, 8, 12, 0)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
+        if !self.hide_left {
+            egui::Panel::left("left").show_separator_line(true).frame(flat(8, 8, 12, 0)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
+        }
         // On narrow screens the properties panel only opens for a selection, leaving room to draw.
-        if wide || self.show_props || !self.sel.is_empty() {
+        if !self.hide_right && (wide || self.show_props || !self.sel.is_empty()) {
             egui::Panel::right("right").show_separator_line(true).frame(flat(16, 16, 14, 0)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas_fill(dark))).show(ui, |ui| self.canvas(ui));
@@ -1051,6 +1185,12 @@ impl App {
         if cmd(Key::O) {
             self.request(Pending::Open(None));
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::ALT, Key::B)) {
+            self.hide_right = !self.hide_right;
+        }
+        if cmd(Key::B) {
+            self.hide_left = !self.hide_left;
+        }
         if cmd(Key::N) {
             self.open_new_diagram();
         }
@@ -1104,7 +1244,7 @@ impl App {
         if f2 {
             self.start_editing_selected();
         }
-        let step = if self.snap { GRID } else { 1.0 };
+        let step = if self.snap { self.grid } else { 1.0 };
         let nudge = ctx.input(|i| {
             let mut v = Vec2::ZERO;
             if i.key_pressed(Key::ArrowLeft) {
@@ -1183,6 +1323,8 @@ impl App {
                 ui.separator();
                 check(ui, &mut self.show_grid, "Show grid");
                 check(ui, &mut self.snap, "Snap to grid");
+                toggle_shown(ui, &mut self.hide_left, "Show sidebar", "Ctrl B");
+                toggle_shown(ui, &mut self.hide_right, "Show properties panel", "Ctrl Alt B");
                 check(ui, &mut self.show_props, "Always show properties");
                 check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
                 check(ui, &mut self.dark, "Dark mode");
@@ -1830,12 +1972,13 @@ impl App {
         let mut body = node.body.clone();
         let r = ui.add(egui::TextEdit::multiline(&mut body).code_editor().margin(FIELD_MARGIN).desired_rows(if classifier { 6 } else { 3 }).desired_width(f32::INFINITY));
         let body_spec = spec.clone();
+        let grid = self.grid;
         self.text_changed(r, |app| {
             app.update_node(id, |n| {
                 n.body = body;
                 let min = render::min_height(n, &body_spec);
                 if n.rect[3] < min {
-                    n.rect[3] = model::snap(min + 5.0, GRID).max(min);
+                    n.rect[3] = model::snap(min + 5.0, grid).max(min);
                 }
             })
         });
@@ -2055,7 +2198,7 @@ impl App {
     /// The latest message, as a dark toast in the canvas corner. It goes when dismissed, and by
     /// itself after a few seconds.
     fn toast(&mut self, ui: &mut egui::Ui, canvas: Rect) {
-        if self.status.is_empty() {
+        if self.status.is_empty() || self.screenshot_path.is_some() {
             return;
         }
         let left = TOAST_SECS - (ui.input(|i| i.time) - self.toast_at) as f32;
@@ -2098,7 +2241,7 @@ impl App {
             return;
         }
         let view = self.view();
-        let mut step = GRID * view.zoom;
+        let mut step = self.grid * view.zoom;
         while step < 12.0 {
             step *= 2.0;
         }
@@ -2195,8 +2338,8 @@ impl App {
                         let mut off = p - *start;
                         if self.snap {
                             if let Some((_, r)) = orig.first() {
-                                off.x = model::snap(r[0] + off.x, GRID) - r[0];
-                                off.y = model::snap(r[1] + off.y, GRID) - r[1];
+                                off.x = model::snap(r[0] + off.x, self.grid) - r[0];
+                                off.y = model::snap(r[1] + off.y, self.grid) - r[1];
                             }
                         }
                         let orig = orig.clone();
@@ -2212,7 +2355,7 @@ impl App {
                 Drag::Resize { id, handle, orig } => {
                     if let Some(p) = dpos {
                         let (id, handle, orig) = (*id, *handle, *orig);
-                        let p = if self.snap { model::snap_pos(p, GRID) } else { p };
+                        let p = if self.snap { model::snap_pos(p, self.grid) } else { p };
                         let mut r = orig;
                         if [0, 3, 5].contains(&handle) {
                             r.min.x = p.x.min(r.max.x - 6.0);
@@ -2647,7 +2790,7 @@ impl App {
             let id = self.project.new_id();
             let count = self.project.diagrams.iter().filter(|d| d.kind == kind).count() + 1;
             let name = if nd.name.trim().is_empty() { format!("{kind} {count}") } else { nd.name.trim().to_string() };
-            self.project.diagrams.push(Diagram::new(id, name, kind.clone()));
+            self.project.diagrams.push(Diagram { connectors: self.new_connectors, ..Diagram::new(id, name, kind.clone()) });
             self.current = self.project.diagrams.len() - 1;
             self.sel.clear();
             self.tool = Tool::Select;
@@ -2845,6 +2988,13 @@ fn bold_label(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32) {
 }
 
 /// A tick box: filled with a white tick when on.
+/// A tick box for a panel kept as "hidden": ticked while it shows, its shortcut on hover.
+fn toggle_shown(ui: &mut egui::Ui, hide: &mut bool, text: &str, shortcut: &str) {
+    let mut shown = !*hide;
+    check(ui, &mut shown, text).on_hover_text(shortcut);
+    *hide = !shown;
+}
+
 fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let colour = ui.visuals().text_color();
@@ -3224,15 +3374,56 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 /// Settings remembered between runs (settings.json in the config folder).
-#[derive(Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Prefs {
     dark: bool,
+    /// Follow the system's light or dark theme (overrides `dark`).
+    system_theme: bool,
+    /// Interface size: 1.0 is 100 %.
+    ui_scale: f32,
     show_grid: bool,
     snap: bool,
+    /// Grid spacing in diagram units.
+    grid: f32,
     show_props: bool,
+    hide_left: bool,
+    hide_right: bool,
     scroll_zooms: bool,
+    /// Connector style a new diagram starts with.
+    new_connectors: model::ConnectorStyle,
+    /// Open the last project again when starting.
+    reopen_last: bool,
+    /// Save a VisualCraft project with unsaved changes every so many minutes; 0 is off.
+    autosave_minutes: u32,
 }
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            dark: false,
+            system_theme: false,
+            ui_scale: 1.0,
+            show_grid: false,
+            snap: false,
+            grid: GRID,
+            show_props: false,
+            hide_left: false,
+            hide_right: false,
+            scroll_zooms: false,
+            new_connectors: model::ConnectorStyle::default(),
+            reopen_last: false,
+            autosave_minutes: 0,
+        }
+    }
+}
+
+/// Interface sizes offered in Settings.
+const UI_SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
+/// Grid spacings offered in Settings (the original's default is 10).
+const GRID_SIZES: [f32; 5] = [5.0, 10.0, 20.0, 25.0, 50.0];
+/// Autosave intervals offered in Settings, in minutes.
+const AUTOSAVE_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
 
 fn load_prefs() -> Prefs {
     config_dir()

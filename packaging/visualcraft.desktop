@@ -2,7 +2,7 @@
 Type=Application
 Name=VisualCraft
 GenericName=Diagram Editor
-Comment=Draw UML, BPMN, flowcharts and more; opens Visual Paradigm projects
+Comment=Draw UML, BPMN, flowcharts and more
 Exec=visualcraft %f
 Icon=visualcraft
 Terminal=false

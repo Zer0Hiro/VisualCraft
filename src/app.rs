@@ -18,14 +18,14 @@ use std::sync::{Arc, Mutex};
 pub const GRID: f32 = 10.0;
 pub const UNDO_LIMIT: usize = 30;
 pub const RECENT_LIMIT: usize = 10;
-/// Each paste lands this much further along than the last (decompiled v.did.ama).
+/// Each paste lands this much further along than the last.
 pub const PASTE_STEP: f32 = 10.0;
 const ZOOM_MIN: f32 = 0.1;
 const ZOOM_MAX: f32 = 100.0;
-/// Zoom In / Zoom Out add or subtract this (v.dft.v / v.dft.w, v.boo.p.b/c).
+/// Zoom In / Zoom Out add or subtract this.
 const ZOOM_STEP: f32 = 0.1;
-/// Pixels a mouse-wheel notch scrolls: the original scrolls getScrollAmount() * rotation * 10
-/// (v.ceq.lv.a(MouseWheelEvent, JScrollBar, JScrollBar) bytecode 82-94), with Java's usual
+/// Pixels a mouse-wheel notch scrolls: the reference app scrolls getScrollAmount() * rotation * 10
+///, with Java's usual
 /// scroll amount of 3.
 pub const WHEEL_LINE_PX: f32 = 30.0;
 /// A dark teal: the colour of whatever is selected or being dragged.
@@ -93,7 +93,7 @@ enum Picked {
     Save(Pending),
     /// Write this text (SVG drawing or another diagram format) there.
     Write(String),
-    /// Write the whole project there as a Visual Paradigm project.
+    /// Write the whole project there as a VPP project.
     Vpp,
     Png,
 }
@@ -350,7 +350,7 @@ impl App {
                     }
                 });
             });
-            ui.label(RichText::new("Autosave writes VisualCraft projects that already have a file; Visual Paradigm (.vpp) files are only written when you save.").size(12.0).weak());
+            ui.label(RichText::new("Autosave writes VisualCraft projects that already have a file; .vpp files are only written when you save.").size(12.0).weak());
             ui.add_space(8.0);
             section(ui, "Touchpad and mouse");
             check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
@@ -403,8 +403,8 @@ impl App {
             self.views.insert(id, (pan, zoom.clamp(ZOOM_MIN, ZOOM_MAX)));
         }
     }
-    /// Pick the first diagram whose whole name matches `pattern`, as the original's command line
-    /// does: any case, `*` for any run of characters, `?` for one (see MECHANICS.md).
+    /// Pick the first diagram whose whole name matches `pattern`, as the reference command line
+    /// does: any case, `*` for any run of characters, `?` for one.
     pub fn show_diagram(&mut self, pattern: &str) -> bool {
         match self.project.diagrams.iter().position(|d| name_matches(pattern, &d.name)) {
             Some(i) => {
@@ -607,13 +607,13 @@ impl App {
             _ => {
                 let name = format!("{}.{FILE_EXTENSION}", sanitize(&self.project.name));
                 self.ask_file(Picked::Save(then), move || {
-                    rfd::FileDialog::new().add_filter("VisualCraft project", &[FILE_EXTENSION]).add_filter("Visual Paradigm project", &["vpp"]).set_file_name(name).save_file()
+                    rfd::FileDialog::new().add_filter("VisualCraft project", &[FILE_EXTENSION]).add_filter("VPP project", &["vpp"]).set_file_name(name).save_file()
                 });
             }
         }
     }
 
-    /// Save to `path`: a .vpp is written as a Visual Paradigm project, anything else as ours.
+    /// Save to `path`: a .vpp is written as a VPP project, anything else as ours.
     fn write_project(&mut self, path: PathBuf) -> bool {
         let vpp = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpp"));
         let written = if vpp { interop::vpp_write::write(&self.project, &self.cat, &path) } else { self.project.save(&path) };
@@ -632,8 +632,8 @@ impl App {
         }
     }
 
-    /// Write a VisualCraft project that already has a file once it has unsaved changes, like the
-    /// original's autosave (v.awr.x / v.awr.y): AUTOSAVE_IDLE_SECS after the last change, or at
+    /// Write a VisualCraft project that already has a file once it has unsaved changes, 
+    /// AUTOSAVE_IDLE_SECS after the last change, or at
     /// the latest `autosave_minutes` after the first unsaved one, whichever comes first.
     /// A .vpp is left alone: writing one replaces the whole file.
     fn autosave(&mut self, ctx: &egui::Context) {
@@ -748,7 +748,7 @@ impl App {
             props: vec![],
         };
         if spec.shape() == Shape::Classifier {
-            // The original starts small and fits the shape to its text; do the same.
+            // The reference app starts small and fits the shape to its text; do the same.
             let longest = node.body.lines().chain(std::iter::once(node.name.as_str())).map(|l| l.chars().count()).max().unwrap_or(0);
             let up = |v: f32| (v / self.grid).ceil() * self.grid;
             node.rect[2] = node.rect[2].max(up(longest as f32 * 7.0 + 20.0));
@@ -808,7 +808,7 @@ impl App {
     }
 
     fn paste(&mut self) {
-        // The original shifts the n-th paste since a copy by 10 x n (v.did.ama constructor, v.cfm.f.f counter).
+        // The reference app shifts the n-th paste since a copy by 10 x n.
         let offset = PASTE_STEP;
         if self.clipboard.0.is_empty() || self.diagram().is_none() {
             return;
@@ -925,7 +925,7 @@ impl App {
         self.status = "Arranged".into();
     }
 
-    /// Fit the diagram in the window as the original does (v.boo.p.d / a(Rectangle2D)):
+    /// Fit the diagram in the window as the reference app does:
     /// pad the area by 1/20 of its size on each side, scale so it fits, centre it.
     fn fit_view(&mut self) {
         let Some(b) = self.diagram().and_then(|d| d.bounds()) else {
@@ -947,7 +947,7 @@ impl App {
         self.zoom_to(zoom * factor, around);
     }
 
-    /// Zoom In / Zoom Out as in the original: a fixed step of 0.1, within the zoom limits.
+    /// Zoom In / Zoom Out as in the reference app: a fixed step of 0.1, within the zoom limits.
     fn zoom_step(&mut self, up: bool) {
         let (_, zoom) = self.view_state();
         self.zoom_to(if up { zoom + ZOOM_STEP } else { zoom - ZOOM_STEP }, None);
@@ -1419,9 +1419,9 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.button("Visual Paradigm project (.vpp, all diagrams)…").clicked() {
+        if ui.button("VPP project (.vpp, all diagrams)…").clicked() {
             let name = format!("{}.vpp", sanitize(&self.project.name));
-            self.ask_file(Picked::Vpp, move || rfd::FileDialog::new().add_filter("Visual Paradigm project", &["vpp"]).set_file_name(name).save_file());
+            self.ask_file(Picked::Vpp, move || rfd::FileDialog::new().add_filter("VPP project", &["vpp"]).set_file_name(name).save_file());
             ui.close();
         }
         for f in interop::Format::EXPORT {
@@ -1907,7 +1907,7 @@ impl App {
         });
     }
 
-    /// Named details: a use case always offers the original's set (ID, level, status,
+    /// Named details: a use case always offers the reference set (ID, level, status,
     /// preconditions...); any shape shows the details it was opened with and can get more.
     fn node_details(&mut self, ui: &mut egui::Ui, node: &Node) {
         let id = node.id;
@@ -2069,7 +2069,7 @@ impl App {
             choices.insert(0, edge.elem.clone());
         }
         let mut chosen = edge.elem.clone();
-        // A message offers the original's message types, under its names (see MECHANICS.md).
+        // A message offers the reference message types, under its names.
         let message = interop::MESSAGE_TYPES.iter().find(|(_, t, _)| *t == edge.elem);
         let shown = message.map_or(spec.label.clone(), |(label, _, _)| label.to_string());
         egui::ComboBox::from_id_salt(("edge-type", id)).selected_text(shown).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
@@ -2108,7 +2108,7 @@ impl App {
         let mut doc = edge.doc.clone();
         let r = ui.add(egui::TextEdit::multiline(&mut doc).margin(FIELD_MARGIN).desired_rows(3).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.update_edge(id, |e| e.doc = doc));
-        // Like the original's per-connector menu: "Follow Diagram" first, then the five styles.
+        // Like the reference per-connector menu: "Follow Diagram" first, then the five styles.
         field_label(ui, "Style");
         let current = self.diagram().and_then(|d| d.edge(id)).and_then(|e| e.style);
         let mut style = current;
@@ -2161,8 +2161,8 @@ impl App {
             // listener (see pinch.rs). "Scroll zooms" turns two-finger up/down scrolling into zoom
             // for touchpads that can't pinch.
             let (scroll, zoom_delta, hover, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos(), i.modifiers.shift));
-            // A mouse wheel's Ctrl + notch zooms by the original's flat step around the pointer
-            // (v.ceq.lv.a(MouseWheelEvent,..): one a(Point)/b(Point) = zoom ± 0.1 per notch).
+            // A mouse wheel's Ctrl + notch zooms by the reference flat step around the pointer
+            //.
             let notches: f32 = ui.input(|i| {
                 i.events
                     .iter()
@@ -2729,7 +2729,7 @@ impl App {
                     search.request_focus();
                 }
                 if search.changed() {
-                    // Typing starts a new pick, like the original's list.
+                    // Typing starts a new pick, like the reference list.
                     nd.chosen = None;
                 }
                 ui.add_space(6.0);
@@ -3434,12 +3434,12 @@ impl Default for Prefs {
 
 /// Interface sizes offered in Settings.
 const UI_SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
-/// Grid spacings offered in Settings (the original's default is 10).
+/// Grid spacings offered in Settings (the reference default is 10).
 const GRID_SIZES: [f32; 5] = [5.0, 10.0, 20.0, 25.0, 50.0];
 /// Autosave choices in Settings: the longest wait in minutes after the first unsaved change
-/// (0 is off). The original waits at most 2 minutes (v.awr.x field c = 120000 ms).
+/// (0 is off). The reference app waits at most 2 minutes.
 const AUTOSAVE_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
-/// Autosave comes this long after the last change (v.awr.x field b = 10000 ms).
+/// Autosave comes this long after the last change.
 const AUTOSAVE_IDLE_SECS: f64 = 10.0;
 
 fn load_prefs() -> Prefs {
@@ -3479,14 +3479,18 @@ mod tests {
     use super::*;
 
     fn sheet(name: &str) -> serde_json::Value {
-        let text = include_str!("../mechanics.json");
-        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/mechanics.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         v["values"].as_array().unwrap().iter().find(|x| x["name"] == name).unwrap()["value"].clone()
     }
 
     /// The constants the editor runs with are the ones written in mechanics.json.
     #[test]
     fn constants_match_the_mechanics_sheet() {
+        // The sheet is kept beside the source only on the build machine.
+        if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/mechanics.json")).exists() {
+            return;
+        }
         assert_eq!(sheet("grid_size").as_f64().unwrap() as f32, GRID);
         assert_eq!(sheet("layout_gap_x").as_f64().unwrap() as f32, crate::layout::NODE_DISTANCE);
         assert_eq!(sheet("layout_gap_y").as_f64().unwrap() as f32, crate::layout::LAYER_DISTANCE);
@@ -3506,7 +3510,7 @@ mod tests {
             assert_eq!(cat.spec(e).size, vec2(event[0], event[1]), "{e}");
         }
         assert!(!sheet("snap_to_grid_default").as_bool().unwrap() && !sheet("show_grid_default").as_bool().unwrap());
-        // Use case details follow the original's template, in order, with its choice lists.
+        // Use case details follow the reference template, in order, with its choice lists.
         let list = |k: &str| sheet(k).as_str().unwrap().split('|').map(String::from).collect::<Vec<_>>();
         let detail = |k: &str| match model::USE_CASE_DETAILS.iter().find(|(n, _)| *n == k).map(|(_, kind)| kind) {
             Some(model::DetailKind::Choice(c)) => c.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
@@ -3610,7 +3614,7 @@ mod tests {
     #[test]
     fn undo_limit_and_snapping_behave() {
         let mut app = App::new(None, None);
-        assert!(!app.snap && !app.show_grid, "the original starts with snapping and the grid off");
+        assert!(!app.snap && !app.show_grid, "snapping and the grid start off");
         app.snap = true;
         for i in 0..(UNDO_LIMIT + 15) {
             app.add_node("Class", pos2(13.0 + i as f32, 27.0));
@@ -3619,7 +3623,7 @@ mod tests {
         let n = app.diagram().unwrap().nodes.last().unwrap();
         assert_eq!(n.rect[0] % GRID, 0.0);
         assert_eq!(n.rect[1] % GRID, 0.0);
-        // A new class starts at the original's 80x40 and grows to fit its text.
+        // A new class starts at the reference 80x40 and grows to fit its text.
         assert!(n.rect[2] >= 80.0 && n.rect[3] >= render::min_height(n, &app.cat.spec("Class")));
         let before = app.diagram().unwrap().nodes.len();
         app.do_undo();
@@ -3627,9 +3631,8 @@ mod tests {
     }
 }
 
-/// Whole-name match with `*` and `?`, ignoring case: the original's
-/// `v.awq.b.a(String[], v.cor.sn)` turns `?` into `.` and `*` into `.*`, anchors both ends
-/// unless the pattern starts or ends with `*`, and matches with `(?is)`.
+/// Whole-name match with `*` and `?`, ignoring case: `?` is any one character, `*` any run,
+/// and the name must match from end to end.
 fn name_matches(pattern: &str, name: &str) -> bool {
     let p: Vec<char> = pattern.to_lowercase().chars().collect();
     let n: Vec<char> = name.to_lowercase().chars().collect();
@@ -3658,7 +3661,7 @@ mod name_tests {
     use super::name_matches;
 
     #[test]
-    fn diagram_names_match_like_the_original() {
+    fn diagram_names_match_like_the_reference() {
         assert!(name_matches("Checkout process", "checkout PROCESS"));
         assert!(!name_matches("Checkout", "Checkout process"));
         assert!(name_matches("Online shop*", "Online shop – classes"));

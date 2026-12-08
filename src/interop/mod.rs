@@ -1,5 +1,5 @@
 //! Opening and saving other diagram formats: Mermaid, PlantUML, draw.io XML, UML XMI,
-//! Graphviz DOT, and (open only) the original's .vpp project databases.
+//! Graphviz DOT, and (open only) the reference .vpp project databases.
 //!
 //! Text formats carry no positions, so imported shapes are placed with the layered layout.
 
@@ -44,7 +44,7 @@ impl Format {
             Format::DrawIo => "draw.io / diagrams.net XML",
             Format::Xmi => "UML XMI (XML)",
             Format::Dot => "Graphviz DOT",
-            Format::Vpp => "Visual Paradigm project (.vpp)",
+            Format::Vpp => "VPP project (.vpp)",
         }
     }
 
@@ -367,9 +367,8 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
     p
 }
 
-/// The original's message types, as its "Message Type" menu lists them: (label, our palette tool,
-/// the type saved in a .vpp `actionType`). lib01 `v.dmb.qi.d(MouseEvent)` pairs the labels
-/// (bytecode 26-91) with the ActionType names (146-190) by index; "Unspecified" saves none.
+/// Message types: (label, our palette tool, the type saved in a .vpp `actionType`).
+/// "Unspecified" saves none.
 pub const MESSAGE_TYPES: [(&str, &str, &str); 7] = [
     ("Unspecified", "Message", ""),
     ("Call", "CallMessage", "ActionTypeCall"),
@@ -380,8 +379,8 @@ pub const MESSAGE_TYPES: [(&str, &str, &str); 7] = [
     ("Terminate", "TerminateMessage", "ActionTypeTerminate"),
 ];
 
-/// The `actionType` a message tool saves; a create message saves ActionTypeCreate, which the
-/// original's model list has (lib01 `v.cij.dk.b()` bytecode 3555-3621) but its menu doesn't.
+/// The `actionType` a message tool saves; a create message saves ActionTypeCreate, which
+/// isn't offered in the Type list.
 pub fn message_action(tool: &str) -> Option<&'static str> {
     if tool == "CreateMessage" {
         return Some("ActionTypeCreate");
@@ -397,8 +396,8 @@ pub fn message_tool(action: &str) -> &'static str {
     MESSAGE_TYPES.iter().find(|(_, _, a)| *a == action && !a.is_empty()).map_or("Message", |(_, t, _)| *t)
 }
 
-/// A lifeline's rank in the original's left-to-right order (v.cgo.a.a(h, w) in vpplatform.jar:
-/// actor 0, boundary 1, control 2, entity 3, anything else 1).
+/// A lifeline's rank from left to right: actor 0, boundary 1, control 2, entity 3, anything
+/// else 1.
 fn lifeline_rank(shape: crate::catalog::Shape) -> u8 {
     use crate::catalog::Shape::*;
     match shape {
@@ -416,7 +415,7 @@ fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog, horizontal: bool) {
     }
     let is_lifeline = |elem: &str| crate::shapes::is_lifeline(cat.spec(elem).shape());
     let mut lifelines: Vec<u64> = d.nodes.iter().filter(|n| unplaced.contains(&n.id) && is_lifeline(&n.elem)).map(|n| n.id).collect();
-    // Left to right in the original's ranks (v.cgo.a.a in vpplatform.jar): actors, then
+    // Left to right in the reference ranks: actors, then
     // boundaries and plain lifelines, then controls, then entities; order within a rank is kept.
     lifelines.sort_by_key(|id| d.node(*id).map_or(1, |n| lifeline_rank(cat.spec(&n.elem).shape())));
     let messages = d.edges.len() as f32;

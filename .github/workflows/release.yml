@@ -67,7 +67,9 @@ jobs:
         run: |
           strip target/release/visualcraft
           cargo deb --no-build --no-strip --output dist/
-          cargo generate-rpm --output dist/
+          # RPM versions may not contain "-": 0.6.0-beta.1 becomes 0.6.0~beta.1.
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version' | tr - '~')
+          cargo generate-rpm --output dist/ --set-metadata "version = \"$version\""
           name="visualcraft-${GITHUB_REF_NAME}-linux-x86_64"
           mkdir -p "$name"
           cp target/release/visualcraft packaging/visualcraft.desktop packaging/visualcraft.svg README.md "$name/"
@@ -83,7 +85,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Tools
-        run: pacman -Syu --noconfirm --needed base-devel git rust libxkbcommon wayland libglvnd libx11
+        run: pacman -Syu --noconfirm --needed base-devel git rust libxkbcommon wayland libglvnd libx11 libxcursor libxrandr libxi
       - uses: actions/checkout@v4
       - name: makepkg
         run: |

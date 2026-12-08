@@ -1,6 +1,6 @@
 //! Diagram types and their palette elements.
 //!
-//! `catalog.txt` holds only facts read from the original's palette definitions:
+//! `catalog.txt` holds only facts read from the reference palette definitions:
 //! which diagram type offers which element types. Everything visual (shape,
 //! connector style, size, colour) is decided here by our own naming rules.
 
@@ -167,8 +167,7 @@ pub struct DiagramType {
     pub elements: Vec<String>,
 }
 
-/// Extra words the new-diagram search also finds a type by, from the original's table in
-/// `v.crr.an.f()` (vpplatform.jar), for the types VisualCraft has.
+/// Extra words the new-diagram search also finds a type by.
 pub fn search_words(diagram: &str) -> &'static [&'static str] {
     const SYSML: &[&str] = &["sysml"];
     const SOAML: &[&str] = &["soa", "soaml"];
@@ -247,8 +246,8 @@ impl Catalog {
     }
 
     /// Diagram types matching a search (`query` already lower-case), names that start with it
-    /// first: the original's list picks the first name starting with the typed text
-    /// (vpplatform.jar v.crr.p.a(KeyEvent) bytecode 0x0124-0x012e, `toLowerCase().startsWith`).
+    /// first: the reference list picks the first name starting with the typed text
+    ///.
     pub fn search_types(&self, query: &str) -> Vec<&DiagramType> {
         let mut found: Vec<&DiagramType> = self.diagrams.iter().filter(|d| Self::type_matches(d, query)).collect();
         found.sort_by_key(|d| !d.name.to_lowercase().starts_with(query));
@@ -887,26 +886,25 @@ fn ui_shape(n: &str) -> Shape {
     Window
 }
 
-/// Creation sizes read from the original's shape-definition classes (see MECHANICS.md).
-/// A shape starts at its creation size, or at its base size when no creation size is set
-/// (rule in v.ceq.rw.a(lv, ro)). Element kinds without an entry here use `default_size`.
-fn original_size(n: &str) -> Option<Vec2> {
+/// Creation sizes: a shape starts at its creation size, or at its base size when none is set.
+/// Element kinds without an entry here use `default_size`.
+fn creation_size(n: &str) -> Option<Vec2> {
     let v = |w: f32, h: f32| Some(Vec2::new(w, h));
     match n {
-        "Class" => v(80.0, 40.0),                                   // v.dkf.au
-        "BPTask" => v(50.0, 40.0),                                  // v.djn.td
-        "BPSubProcess" => v(100.0, 40.0),                           // v.djn.qr
-        _ if n.ends_with("BPGateway") => v(40.0, 40.0),             // v.djn.dm
-        "InteractionLifeLine" => v(70.0, 150.0),                    // v.dmb.ka
-        "CommunicationLifeLine" | "Part" | "WireflowNode" => v(70.0, 40.0), // v.dkj.r, v.dkm.al, v.dou.b
-        "Node" => v(80.0, 50.0),                                    // v.dkz.ag
-        "C4modelContainer" => v(140.0, 100.0),                      // v.djx.s
-        "AcceptEventAction" => v(40.0, 40.0),                       // v.dif.d
-        "ActivityParameterNode" => v(70.0, 30.0),                   // v.dif.ch
-        "Collaboration2" => v(340.0, 220.0),                        // v.dnr.bs
-        "ImageShape" => v(70.0, 70.0),                              // v.dkq.qf
-        "BMMAsset" => v(120.0, 50.0),                               // v.djl.m
-        "BMMExternalInfluencer" | "BMMInfluencingOrganization" => v(240.0, 60.0), // v.djl.an, v.djl.aw
+        "Class" => v(80.0, 40.0),
+        "BPTask" => v(50.0, 40.0),
+        "BPSubProcess" => v(100.0, 40.0),
+        _ if n.ends_with("BPGateway") => v(40.0, 40.0),
+        "InteractionLifeLine" => v(70.0, 150.0),
+        "CommunicationLifeLine" | "Part" | "WireflowNode" => v(70.0, 40.0),
+        "Node" => v(80.0, 50.0),
+        "C4modelContainer" => v(140.0, 100.0),
+        "AcceptEventAction" => v(40.0, 40.0),
+        "ActivityParameterNode" => v(70.0, 30.0),
+        "Collaboration2" => v(340.0, 220.0),
+        "ImageShape" => v(70.0, 70.0),
+        "BMMAsset" => v(120.0, 50.0),
+        "BMMExternalInfluencer" | "BMMInfluencingOrganization" => v(240.0, 60.0),
         _ => None,
     }
 }
@@ -967,8 +965,7 @@ fn default_size(shape: Shape, n: &str) -> Vec2 {
         Boundary | Control | EntityIcon => v(56.0, 48.0),
         InitialDot => v(24.0, 24.0),
         Bullseye | CircleX | Circle | Cross => v(30.0, 30.0),
-        // BPMN events: base size 20x20 set in their shared parent v.djn.df (no creation size),
-        // which the original's saved projects also store.
+        // BPMN events: base size 20x20 (no creation size), as saved projects also store.
         EventStart | EventIntermediate | EventEnd => v(20.0, 20.0),
         Dot | HollowDot => v(14.0, 14.0),
         Pin => v(16.0, 16.0),
@@ -1060,7 +1057,7 @@ fn fill_for(n: &str, family: &str, shape: Shape) -> Color32 {
         };
     }
     match family {
-        // DefaultShapeBackground in the original: new Color(122, 207, 245) in v.ddg.r.<clinit>.
+        // Default shape background.
         "UML" => rgb(122, 207, 245),
         "SysML" => rgb(219, 234, 254),
         "Business" => {
@@ -1221,7 +1218,7 @@ pub fn classify(n: &str, family: &str) -> ElementSpec {
         id: n.to_string(),
         label: label_for(n),
         kind,
-        size: original_size(n).unwrap_or_else(|| default_size(shape, n)),
+        size: creation_size(n).unwrap_or_else(|| default_size(shape, n)),
         fill: fill_for(n, family, shape),
         keyword: keyword_for(n),
         glyph: glyph_for(n),
@@ -1258,12 +1255,12 @@ mod tests {
         assert_eq!(c.spec("UseCase").shape(), Shape::Ellipse);
         assert_eq!(label_for("ArchiMateNEXTBusinessActor"), "Actor");
         assert_eq!(label_for("UseCase"), "Use Case");
-        // Search words from the original's new-diagram dialog.
+        // Search words from the reference new-diagram dialog.
         let found = |q: &str| c.diagrams.iter().filter(|d| Catalog::type_matches(d, q)).map(|d| d.name.as_str()).collect::<Vec<_>>();
         assert!(found("erd").contains(&"Entity Relationship Diagram"));
         assert!(found("stm").contains(&"State Machine Diagram"));
         assert_eq!(found("sysml").len(), 7);
-        // Names starting with the search come first (the original's startsWith pick).
+        // Names starting with the search come first (the reference startsWith pick).
         for q in ["state", "act", "seq", "class"] {
             let top = c.search_types(q);
             assert!(top.first().is_some_and(|d| d.name.to_lowercase().starts_with(q)), "{q}: {:?}", top.first().map(|d| &d.name));

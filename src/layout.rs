@@ -7,8 +7,7 @@ use crate::shapes;
 use eframe::egui::Pos2;
 use std::collections::HashMap;
 
-/// The original's hierarchical layout defaults (vpplatform.jar `v.ddg.z.<init>`, saved by
-/// `v.ddg.z.a(v.dzb.i)` as MinimalNodeDistance / MinimalLayerDistance).
+/// Hierarchical layout spacing between nodes and between layers.
 pub const NODE_DISTANCE: f32 = 20.0;
 pub const LAYER_DISTANCE: f32 = 60.0;
 

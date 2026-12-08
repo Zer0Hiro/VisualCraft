@@ -1,4 +1,4 @@
-//! Visual Paradigm project files (.vpp): a SQLite database whose DIAGRAM, DIAGRAM_ELEMENT and
+//! VPP project files (.vpp): a SQLite database whose DIAGRAM, DIAGRAM_ELEMENT and
 //! MODEL_ELEMENT rows hold a readable text definition (`ID:"name":Type { key=value; … }`).
 //! Shape types in those rows use the same names as VisualCraft's catalog.
 
@@ -93,7 +93,7 @@ fn parse_def(text: &str) -> Def {
 }
 
 /// Model elements written inside their owner's `Child=( {ID:"name":Type { ... }}, ... )` field,
-/// as (type, definition). Visual Paradigm saves a class's attributes and operations this way
+/// as (type, definition). VPP saves a class's attributes and operations this way
 /// as well as in rows of their own.
 fn inline_children(raw: &str) -> Vec<(String, Def)> {
     let c: Vec<char> = raw.chars().collect();
@@ -154,7 +154,7 @@ fn unquote(v: &str) -> String {
     }
 }
 
-/// The original's DIAGRAM_TYPE for each of our diagram types (the first one is what we write).
+/// The reference DIAGRAM_TYPE for each of our diagram types (the first one is what we write).
 pub(super) const DIAGRAM_TYPES: [(&str, &str); 13] = [
     ("ClassDiagram", "Class Diagram"),
     ("UseCaseDiagram", "Use Case Diagram"),
@@ -234,7 +234,7 @@ fn s(row: &HashMap<String, Value>, k: &str) -> String {
 
 /// One class member as a body line ("- size : int", "+ total(qty : int) : Money"). The type is a
 /// reference (`type`), or text (`type_string`; `returnType_string` for an operation's result).
-/// `visibility` holds a letter's code (lib01.jar `v.cjz.dbr.a(char)`): 65 'A' unspecified, 66 'B' private,
+/// `visibility` holds a letter's code: 65 'A' unspecified, 66 'B' private,
 /// 67 'C' protected, 68 'D' package, 69 protected internal, 70 internal, 71 'G' public.
 fn member(t: &str, name: &str, def: &Def, model_name: &dyn Fn(&str) -> String, attrs: &mut Vec<String>, ops: &mut Vec<String>) {
     let text = |k: &str| def.fields.get(k).map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).filter(|v| !v.is_empty());
@@ -281,7 +281,7 @@ fn member(t: &str, name: &str, def: &Def, model_name: &dyn Fn(&str) -> String, a
 
 pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     let db = Db::open(bytes)?;
-    let diagrams = db.table("DIAGRAM").map_err(|e| format!("This doesn't look like a Visual Paradigm project: {e}"))?;
+    let diagrams = db.table("DIAGRAM").map_err(|e| format!("This doesn't look like a .vpp project: {e}"))?;
     let elements = db.table("DIAGRAM_ELEMENT")?;
     let models = db.table("MODEL_ELEMENT").unwrap_or_default();
 
@@ -422,7 +422,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             }
             // Only an explicit fill counts; `background` is written for every shape, even unfilled ones.
             // Its `@transparency` is a percentage (a combined fragment is saved at 100: see-through),
-            // and the original never fills an operand, whatever its colour says.
+            // and the reference app never fills an operand, whatever its colour says.
             n.fill = def.fields.get("_fillColor").and_then(|v| fill(v));
             if s(e, "SHAPE_TYPE") == "InteractionOperand" {
                 n.fill = Some([0, 0, 0, 0]);
@@ -458,14 +458,14 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
         out.push(sk);
     }
     if out.is_empty() {
-        return Err("This Visual Paradigm project has no diagrams".into());
+        return Err("This .vpp project has no diagrams".into());
     }
     Ok(out)
 }
 
 /// A connector's `_points` ("x,y;x,y;..."): the first and middle points are offsets from the start
-/// shape's top-left corner, the last from the end shape's (worked out from the saved project; see
-/// MECHANICS.md). Fewer than two points mean no saved route.
+/// shape's top-left corner, the last from the end shape's (worked out from saved
+/// projects). Fewer than two points mean no saved route.
 fn route(v: &str) -> Vec<[f32; 2]> {
     let pts: Vec<[f32; 2]> = v
         .trim_matches('"')
@@ -513,17 +513,17 @@ mod tests {
         assert_eq!(colour("(\n@gradientStyle=1;, @color1=(\n 1, \n 2, 3, 4));"), Some([1, 2, 3, 4]));
     }
 
-    /// The sample project that ships with the original, when it's installed here.
+    /// A sample project named by VPP_SAMPLE, when one is given.
     #[test]
     fn reads_installed_sample_project() {
-        let path = std::path::Path::new("/usr/share/visual-paradigm/Application/resources/BaggageSchemas.vpp");
+        let Some(path) = std::env::var_os("VPP_SAMPLE") else { return };
         let Ok(bytes) = std::fs::read(path) else { return };
         let sketches = import(&bytes).unwrap();
         assert_eq!(sketches.len(), 18);
         let class = sketches.iter().find(|s| s.kind == "Class Diagram").unwrap();
         assert_eq!(class.nodes.len(), 3);
         assert!(class.nodes.iter().any(|n| n.name == "Controller" && n.rect == Some([94.0, 75.0, 80.0, 40.0])));
-        // The original saved its class shapes at the creation size VisualCraft uses.
+        // Its class shapes are saved at the creation size VisualCraft uses.
         let size = crate::catalog::Catalog::load().spec("Class").size;
         assert!(class.nodes.iter().all(|n| n.rect.is_some_and(|r| r[2] == size.x && r[3] == size.y)));
         // A use case keeps its ID and who its primary actor is.

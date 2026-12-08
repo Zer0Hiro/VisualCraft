@@ -25,8 +25,7 @@ pub struct Diagram {
     pub connectors: ConnectorStyle,
 }
 
-/// The original's connector styles (the diagram's `connectorStyle` in a .vpp; the numbers are its
-/// own, from lib01.jar `v.cpl.d` static init: 0 Rectilinear, 1 Oblique, 2 Curve, 4 Round Oblique,
+/// Connector styles (the diagram's `connectorStyle` in a .vpp: 0 Rectilinear, 1 Oblique, 2 Curve, 4 Round Oblique,
 /// 5 Round Rectilinear).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum ConnectorStyle {
@@ -88,7 +87,7 @@ pub struct Node {
     pub props: Vec<(String, String)>,
 }
 
-/// How a detail is entered, after the original's tagged-value types (`v.cjz.cvb.b(int)`):
+/// How a detail is entered, after the reference tagged-value types:
 /// 0 one line of text, 2 a choice from a list, 4 several lines.
 pub enum DetailKind {
     Text,
@@ -96,8 +95,7 @@ pub enum DetailKind {
     Choice(&'static [&'static str]),
 }
 
-/// The details a use case carries in the original, in its order, from the use case template
-/// `v.cjz.daf.a(cse, cdb)`. "ID" is the short user id and "Primary actors" the actors it serves;
+/// The details a use case carries, in order. "ID" is the short user id and "Primary actors" the actors it serves;
 /// those two are fields of the use case itself, not tagged values.
 pub const USE_CASE_DETAILS: &[(&str, DetailKind)] = &[
     ("ID", DetailKind::Text),
@@ -144,7 +142,7 @@ pub struct Edge {
     pub from_label: String,
     #[serde(default)]
     pub to_label: String,
-    /// A saved route, kept the way Visual Paradigm keeps it (`_points` in a .vpp): the first and
+    /// A saved route, kept the way VPP keeps it (`_points` in a .vpp): the first and
     /// middle points are offsets from the start shape's top-left corner, the last from the end
     /// shape's, so the route travels with its shapes. Empty draws a straight line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -152,7 +150,7 @@ pub struct Edge {
     /// How far the name, start-end text and end-end text were dragged from their usual spots.
     #[serde(default, skip_serializing_if = "no_offsets")]
     pub label_offsets: [[f32; 2]; 3],
-    /// This connector's own style; None follows the diagram (the original's "Follow Diagram", 3).
+    /// This connector's own style; None follows the diagram (the reference "Follow Diagram", 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<ConnectorStyle>,
 }

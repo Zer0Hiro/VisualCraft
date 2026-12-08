@@ -1,6 +1,6 @@
 [package]
 name = "visualcraft"
-version = "0.6.0-beta.1"
+version = "0.6.0-beta.2"
 edition = "2021"
 description = "A lean, modern diagram editor for UML, SysML, BPMN, ERD, ArchiMate, C4, wireframes and more"
 authors = ["zer0hiro"]
@@ -16,7 +16,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 quick-xml = "0.41"
 flate2 = "1"
 base64 = "0.22"
-# Writing .vpp projects (Visual Paradigm keeps them in SQLite); bundled so nothing needs installing.
+# Writing .vpp projects (SQLite databases); bundled so nothing needs installing.
 rusqlite = { version = "0.37", features = ["bundled"] }
 
 # Touchpad pinch on Linux: winit doesn't pass Wayland pinch gestures on, so we listen for them on

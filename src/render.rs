@@ -347,7 +347,7 @@ fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let (ra, rb) = (a.rect(), b.rect());
     let (sa, sb) = (cat.spec(&a.elem).shape(), cat.spec(&b.elem).shape());
     // A saved route (from a .vpp, or a dragged end) is drawn as saved. Sequence messages too:
-    // their saved height is where the original draws them.
+    // their saved height is where the reference app draws them.
     if e.route.len() >= 2 {
         let n = e.route.len();
         let mut pts: Vec<Pos2> = e.route.iter().enumerate().map(|(i, p)| (if i + 1 == n { rb.min } else { ra.min }) + vec2(p[0], p[1])).collect();
@@ -581,7 +581,7 @@ pub fn paint(painter: &Painter, items: &[Item], view: &View) {
                 }
                 if size < 3.0 {
                     // Too small to read: a faint bar per line, so zoomed-out diagrams still show
-                    // where the text is, as the original does.
+                    // where the text is, as the reference app does.
                     if *vertical {
                         continue;
                     }

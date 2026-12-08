@@ -368,6 +368,20 @@
       "source": "the comparison sits behind v.crr.q.c(String) and wasn't settled from the bytecode"
     },
     {
+      "name": "search_pick_rule",
+      "group": "new diagram",
+      "value": "first name that starts with the typed text (lower-case)",
+      "unit": "rule",
+      "source": "vpplatform.jar v.crr.p.a(KeyEvent) bytecode 0x0124-0x012e: String.toLowerCase().startsWith(typed); wraps to item 0 after the last"
+    },
+    {
+      "name": "type_ahead_reset",
+      "group": "new diagram",
+      "value": 1000,
+      "unit": "ms",
+      "source": "vpplatform.jar v.crr.p.a(KeyEvent) bytecode 0x003f-0x0052: new javax.swing.Timer(1000, this), setRepeats(false); not used: VisualCraft filters with a search box instead"
+    },
+    {
       "name": "type_ahead_timeout",
       "group": "new diagram",
       "value": 1000,

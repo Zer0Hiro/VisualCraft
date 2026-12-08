@@ -240,6 +240,15 @@ impl Catalog {
         d.name.to_lowercase().contains(query) || d.family.to_lowercase().contains(query) || search_words(&d.name).iter().any(|w| w.contains(query))
     }
 
+    /// Diagram types matching a search (`query` already lower-case), names that start with it
+    /// first: the original's list picks the first name starting with the typed text
+    /// (vpplatform.jar v.crr.p.a(KeyEvent) bytecode 0x0124-0x012e, `toLowerCase().startsWith`).
+    pub fn search_types(&self, query: &str) -> Vec<&DiagramType> {
+        let mut found: Vec<&DiagramType> = self.diagrams.iter().filter(|d| Self::type_matches(d, query)).collect();
+        found.sort_by_key(|d| !d.name.to_lowercase().starts_with(query));
+        found
+    }
+
     pub fn diagram(&self, name: &str) -> Option<&DiagramType> {
         self.diagrams.iter().find(|d| d.name == name)
     }
@@ -1244,6 +1253,11 @@ mod tests {
         assert!(found("erd").contains(&"Entity Relationship Diagram"));
         assert!(found("stm").contains(&"State Machine Diagram"));
         assert_eq!(found("sysml").len(), 7);
+        // Names starting with the search come first (the original's startsWith pick).
+        for q in ["state", "act", "seq", "class"] {
+            let top = c.search_types(q);
+            assert!(top.first().is_some_and(|d| d.name.to_lowercase().starts_with(q)), "{q}: {:?}", top.first().map(|d| &d.name));
+        }
         // Every search word belongs to a type the catalog has.
         let words = ["Entity Relationship Diagram", "Data Flow Diagram", "BPMN Business Process", "BPMN Conversation", "Block Definition Diagram", "Internal Block Diagram", "Parametric Diagram", "Requirement Diagram", "Sequence Diagram", "State Machine Diagram", "Activity Diagram", "Wireframe: iPhone", "Wireframe: iPad", "Business Motivation Model", "Process Map Diagram", "Breakdown Structure", "PERT Chart", "Wireflow Diagram"];
         assert!(words.iter().all(|w| c.diagram(w).is_some()), "renamed diagram type");

@@ -2193,6 +2193,10 @@ impl App {
                 if ui.memory(|m| m.focused().is_none()) {
                     search.request_focus();
                 }
+                if search.changed() {
+                    // Typing starts a new pick, like the original's list.
+                    nd.chosen = None;
+                }
                 ui.add_space(6.0);
                 // Families as chips; a search looks through all of them.
                 ui.horizontal_wrapped(|ui| {
@@ -2206,16 +2210,14 @@ impl App {
                 });
                 ui.add_space(6.0);
                 let q = nd.query.to_lowercase();
-                let list: Vec<&crate::catalog::DiagramType> = self
-                    .cat
-                    .diagrams
-                    .iter()
-                    .filter(|d| if q.is_empty() { d.family == nd.family } else { Catalog::type_matches(d, &q) })
-                    .collect();
+                let list: Vec<&crate::catalog::DiagramType> =
+                    if q.is_empty() { self.cat.diagrams.iter().filter(|d| d.family == nd.family).collect() } else { self.cat.search_types(&q) };
+                // While searching, the top row is picked until another is clicked.
+                let picked = nd.chosen.clone().or_else(|| (!q.is_empty()).then(|| list.first().map(|d| d.name.clone())).flatten());
                 let pal = self.palette();
                 egui::ScrollArea::vertical().max_height(400.0).min_scrolled_height(400.0).show(ui, |ui| {
                     for d in &list {
-                        let selected = nd.chosen.as_deref() == Some(d.name.as_str());
+                        let selected = picked.as_deref() == Some(d.name.as_str());
                         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
                         let v = ui.visuals();
                         let bg = if selected { ACCENT.gamma_multiply(0.14) } else if r.hovered() { v.widgets.hovered.weak_bg_fill } else { Color32::TRANSPARENT };
@@ -2247,17 +2249,17 @@ impl App {
                     }
                 });
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    create = nd.chosen.clone().or_else(|| (list.len() == 1).then(|| list[0].name.clone()));
+                    create = picked.clone();
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Name");
-                    let hint = nd.chosen.clone().unwrap_or_else(|| "Diagram name".into());
+                    let hint = picked.clone().unwrap_or_else(|| "Diagram name".into());
                     ui.add(egui::TextEdit::singleline(&mut nd.name).hint_text(hint).desired_width(300.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ok = ui.add_enabled(nd.chosen.is_some(), egui::Button::new(RichText::new("Create").color(Color32::WHITE)).fill(ACCENT));
+                        let ok = ui.add_enabled(picked.is_some(), egui::Button::new(RichText::new("Create").color(Color32::WHITE)).fill(ACCENT));
                         if ok.clicked() {
-                            create = nd.chosen.clone();
+                            create = picked.clone();
                         }
                     });
                 });

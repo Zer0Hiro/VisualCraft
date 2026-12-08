@@ -137,8 +137,11 @@ From vpplatform.jar:
   VisualCraft counting a word as matching when it contains the search text is *estimated*.
 - `v.crr.p.a(KeyEvent)` is type-to-jump in the original's lists. Letters typed within 1000 ms
   (`new Timer(1000)`, not repeating) are joined, lower-cased, and the next item whose name starts
-  with them is chosen. Typing the same single letter again moves to the next match. VisualCraft
-  focuses a search box instead, which filters the same list as you type, so this isn't copied.
+  with them is chosen (bytecode 0x0124-0x012e: `name.toLowerCase().startsWith(typed)`; the search
+  wraps from the end back to the first item). Typing the same single letter again moves to the next
+  match. VisualCraft focuses a search box that filters the list as you type. It keeps the original's
+  pick rule: types whose name starts with the search are listed first, and the top row is chosen,
+  so Enter creates it (`Catalog::search_types`, tested in `catalog::tests::known_kinds`).
 
 ## Project file rules (.vpp, opened read-only)
 

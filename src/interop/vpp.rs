@@ -234,15 +234,15 @@ fn s(row: &HashMap<String, Value>, k: &str) -> String {
 
 /// One class member as a body line ("- size : int", "+ total(qty : int) : Money"). The type is a
 /// reference (`type`), or text (`type_string`; `returnType_string` for an operation's result).
-/// `visibility` holds a letter's code: 71 'G' public, 66 'B' private, 68 'D' protected, 67 'C'
-/// package (65 'A' unspecified).
+/// `visibility` holds a letter's code (lib01.jar `v.cjz.dbr.a(char)`): 65 'A' unspecified, 66 'B' private,
+/// 67 'C' protected, 68 'D' package, 69 protected internal, 70 internal, 71 'G' public.
 fn member(t: &str, name: &str, def: &Def, model_name: &dyn Fn(&str) -> String, attrs: &mut Vec<String>, ops: &mut Vec<String>) {
     let text = |k: &str| def.fields.get(k).map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).filter(|v| !v.is_empty());
     let vis = match def.fields.get("visibility").map(|v| v.trim()) {
         Some("71") => "+ ",
         Some("66") => "- ",
-        Some("68") => "# ",
-        Some("67") => "~ ",
+        Some("67") => "# ",
+        Some("68") => "~ ",
         _ => "",
     };
     match t {

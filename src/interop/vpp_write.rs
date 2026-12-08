@@ -203,8 +203,8 @@ fn visibility(line: &str) -> (Option<u8>, &str) {
     let code = match t.chars().next() {
         Some('+') => Some(71),
         Some('-') => Some(66),
-        Some('#') => Some(68),
-        Some('~') => Some(67),
+        Some('#') => Some(67),
+        Some('~') => Some(68),
         _ => None,
     };
     (code, if code.is_some() { t[1..].trim_start() } else { t })
@@ -548,5 +548,19 @@ mod tests {
         assert_eq!(class(&back), class(&p));
         let cust = |pr: &Project| pr.diagrams[0].nodes.iter().find(|n| n.name == "Customer").map(|n| n.body.clone()).unwrap();
         assert_eq!(cust(&back), cust(&p));
+    }
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    /// The original's codes (lib01.jar `v.cjz.dbr.a(char)`): 66 private, 67 protected,
+    /// 68 package, 71 public.
+    #[test]
+    fn visibility_codes_match_the_original() {
+        assert_eq!(super::visibility("+ a"), (Some(71), "a"));
+        assert_eq!(super::visibility("- a"), (Some(66), "a"));
+        assert_eq!(super::visibility("# a"), (Some(67), "a"));
+        assert_eq!(super::visibility("~ a"), (Some(68), "a"));
+        assert_eq!(super::visibility("a"), (None, "a"));
     }
 }

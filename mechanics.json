@@ -458,6 +458,13 @@
       "source": "v.cgo.a: private static final int a = 99; rank row = index/99 + base (not copied)"
     },
     {
+      "name": "vpp_visibility_codes",
+      "group": "vpp",
+      "value": "65 unspecified, 66 private, 67 protected, 68 package, 69 protected internal, 70 internal, 71 public",
+      "unit": "",
+      "source": "lib01.jar v.cjz.dbr.a(char): bipush 65..71 -> b..h; v.cjz.dbr.a(String) names them"
+    },
+    {
       "name": "lifeline_icon_head",
       "group": "vpp import",
       "value": 35,

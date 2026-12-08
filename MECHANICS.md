@@ -47,7 +47,7 @@ Machine-readable copy: `mechanics.json` (the tests check the code against it).
 | Names need a caption box | `_captionUIModel` with `@side` 12 header, 6 centred, 4 below, 1 free, 7 hidden | a saved project's shapes; without it the original draws no names |
 | Association `aggregationKind` | 65 none, 66 shared (hollow diamond), 67 composite (filled) | the original's drawing of written files |
 | Nested shapes | child gets `_parent=<diagram:container>`, PARENT_ID and coordinates from the container's top-left; the container lists `ContainedDiagramElements`; every shape stays in the diagram's `Child` list | a saved project's use case diagram; without nesting the system box covers its use cases |
-| Member visibility codes | 71 public, 66 private, 68 protected, 67 package (65 unspecified) | 71/66 from a saved project; 68/67 estimated from the letter sequence |
+| Member visibility codes (decompiled) | 65 unspecified, 66 private, 67 protected, 68 package, 69 protected internal, 70 internal, 71 public | lib01.jar `v.cjz.dbr.a(char)` (bipush 65..71 → fields b..h) and `v.cjz.dbr.a(String)` ("Unspecified", "private", "protected", "package", "protected internal", "internal", "public") |
 
 ### Mouse wheel (decompiled)
 

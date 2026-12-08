@@ -491,6 +491,27 @@
       "value": 35,
       "unit": "px",
       "source": "InteractionLifeLine caption @y=35 @height=15; stereotypes boundary/control/entity pick the icon"
+    },
+    {
+      "name": "autosave_idle",
+      "group": "autosave",
+      "value": 10000,
+      "unit": "ms",
+      "source": "lib01 v.awr.x.<init> bytecode 10 ldc2_w 10000 (field b); used as now+b on each change"
+    },
+    {
+      "name": "autosave_max_wait",
+      "group": "autosave",
+      "value": 120000,
+      "unit": "ms",
+      "source": "lib01 v.awr.x.<init> bytecode 17 ldc2_w 120000 (field c); x.f() sets g=now+c"
+    },
+    {
+      "name": "autosave_when",
+      "group": "autosave",
+      "value": "min(last_change+idle, first_change+max_wait)",
+      "unit": "rule",
+      "source": "lib01 v.awr.y.run() bytecode 7-39 Math.min then Thread.sleep"
     }
   ]
 }

@@ -169,9 +169,13 @@ pub struct App {
     new_connectors: model::ConnectorStyle,
     /// Open the last project again at start.
     reopen_last: bool,
-    /// Autosave interval in minutes (0 is off), and when the last autosave was.
+    /// Longest wait in minutes between the first unsaved change and an autosave (0 is off).
     autosave_minutes: u32,
-    last_autosave: f64,
+    /// The project as autosave last saw it, when it last changed, and when the first unsaved
+    /// change since a save came (see `autosave`).
+    autosave_seen: Option<Project>,
+    last_change: f64,
+    first_change: Option<f64>,
 }
 
 impl App {
@@ -230,7 +234,9 @@ impl App {
             new_connectors: model::ConnectorStyle::default(),
             reopen_last: false,
             autosave_minutes: 0,
-            last_autosave: 0.0,
+            autosave_seen: None,
+            last_change: 0.0,
+            first_change: None,
         };
         // Your settings from last time; pictures for checks and tests use the defaults.
         let own_settings = !cfg!(test) && app.screenshot_path.is_none();
@@ -337,7 +343,7 @@ impl App {
             section(ui, "Files");
             check(ui, &mut self.reopen_last, "Open the last project at start");
             row(ui, "Autosave", &mut |ui| {
-                let label = |m: u32| if m == 0 { "Off".to_string() } else { format!("Every {m} min") };
+                let label = |m: u32| if m == 0 { "Off".to_string() } else { format!("Within {m} min") };
                 egui::ComboBox::from_id_salt("autosave").selected_text(label(self.autosave_minutes)).width(120.0).icon(chevron).show_ui(ui, |ui| {
                     for m in AUTOSAVE_MINUTES {
                         ui.selectable_value(&mut self.autosave_minutes, m, label(m));
@@ -627,25 +633,34 @@ impl App {
         }
     }
 
-    /// Write a VisualCraft project that already has a file, every `autosave_minutes` while it
-    /// has unsaved changes. A .vpp is left alone: writing one replaces the whole file.
+    /// Write a VisualCraft project that already has a file once it has unsaved changes, like the
+    /// original's autosave (v.awr.x / v.awr.y): AUTOSAVE_IDLE_SECS after the last change, or at
+    /// the latest `autosave_minutes` after the first unsaved one, whichever comes first.
+    /// A .vpp is left alone: writing one replaces the whole file.
     fn autosave(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         if self.autosave_minutes == 0 || !self.dirty() {
-            self.last_autosave = now;
+            self.first_change = None;
             return;
         }
-        let ours = self.path.as_ref().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(FILE_EXTENSION))).cloned();
-        if let Some(path) = ours {
-            if now - self.last_autosave >= self.autosave_minutes as f64 * 60.0 {
-                self.last_autosave = now;
-                if self.write_project(path) {
-                    self.status = "Autosaved".into();
-                }
-            }
+        if self.autosave_seen.as_ref() != Some(&self.project) {
+            self.autosave_seen = Some(self.project.clone());
+            self.last_change = now;
+            self.first_change.get_or_insert(now);
         }
-        // Wake up to save even when nothing else is happening.
-        ctx.request_repaint_after(std::time::Duration::from_secs(30));
+        let first = self.first_change.unwrap_or(now);
+        let due = (self.last_change + AUTOSAVE_IDLE_SECS).min(first + self.autosave_minutes as f64 * 60.0);
+        let ours = self.path.as_ref().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(FILE_EXTENSION))).cloned();
+        let Some(path) = ours else { return };
+        if now >= due {
+            self.first_change = None;
+            if self.write_project(path) {
+                self.status = "Autosaved".into();
+            }
+        } else {
+            // Wake up to save even when nothing else is happening.
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(due - now));
+        }
     }
 
     fn after_save(&mut self, then: Pending) {
@@ -3422,8 +3437,11 @@ impl Default for Prefs {
 const UI_SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 /// Grid spacings offered in Settings (the original's default is 10).
 const GRID_SIZES: [f32; 5] = [5.0, 10.0, 20.0, 25.0, 50.0];
-/// Autosave intervals offered in Settings, in minutes.
+/// Autosave choices in Settings: the longest wait in minutes after the first unsaved change
+/// (0 is off). The original waits at most 2 minutes (v.awr.x field c = 120000 ms).
 const AUTOSAVE_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
+/// Autosave comes this long after the last change (v.awr.x field b = 10000 ms).
+const AUTOSAVE_IDLE_SECS: f64 = 10.0;
 
 fn load_prefs() -> Prefs {
     config_dir()

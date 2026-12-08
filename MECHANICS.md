@@ -288,3 +288,15 @@ VisualCraft's `--diagram` follows Visual Paradigm's `ExportDiagramImage -diagram
 
 - When reading a .vpp, a message takes the palette tool for its `actionType`, so replies are dashed. G11_Assignment2.vpp now reads as 144 Call and 42 Reply messages, matching its 144 ActionTypeCall and 42 ActionTypeReturn.
 - Unknown: VP drew a Send message written this way with a filled arrowhead. The arrowhead probably comes from the message's `type` field (2, 3 and 4 appear in saved projects), which isn't decoded yet.
+
+### Autosave (decompiled)
+
+| Rule | Value | Source | Notes |
+| --- | --- | --- | --- |
+| Wait after the last change | 10 000 ms | lib01 `v.awr.x.<init>` bytecode 10-13 (`ldc2_w 10000`, field `b`); `x.e()` returns it, `x.b(boolean)` / `x.g()` set field `f = now + e()` on each change | VisualCraft: `AUTOSAVE_IDLE_SECS = 10` |
+| Longest wait after the first change | 120 000 ms | `v.awr.x.<init>` bytecode 17-20 (`ldc2_w 120000`, field `c`); `x.f()` sets field `g = now + c` | VisualCraft's Settings default choice list includes 2 min; the chosen minutes replace this value |
+| When it saves | at `min(f, g)` | thread `v.awr.y.run()` bytecode 7-39 (`Math.min(x.b, x.c) - currentTimeMillis`, then `Thread.sleep`) and 57-85 | so it saves 10 s after you stop editing, or 2 min after the first edit if you keep editing |
+| Thread name / log | `Auto Save`; logs `Auto save start [` and `Auto save complete [` | `v.awr.y.<init>` bytecode 6; `y.run()` bytecode 170, 219 | |
+| Retry wait | 500 ms | `v.awr.x.c()` bytecode 177 (`Thread.sleep(500)`) while stopping the thread | not used |
+
+- VisualCraft autosaves only `.vcraft` projects that already have a file; a `.vpp` is written only when you save, because writing one replaces the whole file.

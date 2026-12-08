@@ -117,7 +117,7 @@ pub struct App {
     palette_query: String,
     new_diagram: Option<NewDiagram>,
     rename_diagram: Option<(usize, String)>,
-    dark: bool,
+    pub dark: bool,
     show_props: bool,
     show_grid: bool,
     snap: bool,

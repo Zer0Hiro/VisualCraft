@@ -17,13 +17,15 @@ fn main() -> eframe::Result<()> {
     let mut screenshot = None;
     let mut open = None;
     let mut diagram: Option<String> = None;
+    let mut dark = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--diagram" => diagram = args.next(),
+            "--dark" => dark = true,
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME] [--screenshot out.png]");
+                println!("visualcraft [project.vcraft] [--diagram NAME] [--dark] [--screenshot out.png]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -45,6 +47,9 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("VisualCraft", options, Box::new(move |cc| {
         let mut app = app::App::new(screenshot, open);
+        if dark {
+            app.dark = true;
+        }
         if let Some(name) = &diagram {
             app.show_diagram(name);
         }

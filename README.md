@@ -1,0 +1,60 @@
+# VisualCraft
+
+A lightweight, modern diagram editor written in Rust with [egui](https://github.com/emilk/egui).
+It draws UML, BPMN, flowcharts and more, and can open and save Visual Paradigm projects (`.vpp`).
+
+![VisualCraft showing a class diagram](docs/screenshots/class-diagram.png)
+
+## What it looks like
+
+| Class diagram | Activity / process diagram |
+| --- | --- |
+| ![Class diagram](docs/screenshots/class-diagram.png) | ![Activity diagram](docs/screenshots/activity-diagram.png) |
+| **Use case diagram** | **Dark mode** |
+| ![Use case diagram](docs/screenshots/use-case-diagram.png) | ![Dark mode](docs/screenshots/dark-mode.png) |
+
+## Features
+
+- **Many diagram types**: class, use case, sequence, activity, BPMN, flowchart, wireframes and more, each with its own shape palette (searchable).
+- **Edit on a canvas**: drag shapes in from the sidebar, connect them, move, resize, snap to grid, align and arrange, undo and redo.
+- **Properties panel** for names, attributes, operations, colours and connector ends.
+- **Zoom and pan** with the mouse wheel, touchpad pinch, or the zoom pill (`Ctrl +`, `Ctrl -`, `Ctrl 0`, `Ctrl 1` to fit).
+- **Light and dark themes**, in a clean card-style layout.
+- **Open**: VisualCraft projects (`.vcraft`), Visual Paradigm (`.vpp`), Mermaid, PlantUML, draw.io / diagrams.net, UML XMI and Graphviz DOT.
+- **Save and export**: VisualCraft project, Visual Paradigm project (`.vpp`, all diagrams), PNG, SVG, Mermaid, PlantUML, draw.io, XMI and DOT.
+
+## Build and run
+
+You need a recent stable [Rust](https://rustup.rs) toolchain.
+
+```sh
+cargo run --release
+```
+
+Open a file straight away, pick a diagram, or start in dark mode:
+
+```sh
+cargo run --release -- my-project.vcraft --diagram "Online shop" --dark
+```
+
+Run the tests:
+
+```sh
+cargo test --release
+```
+
+## Making the screenshots
+
+The pictures above come from the app itself:
+
+```sh
+./target/release/visualcraft --diagram "Online shop" --screenshot docs/screenshots/class-diagram.png
+./target/release/visualcraft --diagram "Checkout process" --screenshot docs/screenshots/activity-diagram.png
+./target/release/visualcraft --diagram "Shopper use cases" --screenshot docs/screenshots/use-case-diagram.png
+./target/release/visualcraft --dark --diagram "Online shop" --screenshot docs/screenshots/dark-mode.png
+```
+
+## Notes
+
+- How VisualCraft matches Visual Paradigm's behaviour (zoom steps, default sizes, the `.vpp` format and so on) is written down in [MECHANICS.md](MECHANICS.md) and [mechanics.json](mechanics.json).
+- Saving over an existing `.vpp` replaces the whole file, so keep a copy of important projects.

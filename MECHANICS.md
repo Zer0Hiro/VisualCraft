@@ -170,7 +170,23 @@ From vpplatform.jar:
 - A connector has `_fromShape=<diagram:shape>` and `_toShape=<diagram:shape>`; connectors are
   ordered by their `y` so sequence messages keep their top-to-bottom order.
 - Class members are `MODEL_ELEMENT` rows (Attribute, Operation, DBColumn, EnumerationLiteral)
-  whose `PARENT_ID` is the class; stereotypes are references to `Stereotype` rows.
+  whose `PARENT_ID` is the class; stereotypes are references to `Stereotype` rows. Some files
+  keep them inline in the class's own definition as `Child=( {ID:"name":Type {...}}, ... )`;
+  those are read when there are no member rows.
+- A note's text is its `documentation_plain` when the note has no name.
+- A connector's route is `_points="x,y;x,y;..."`: the first and middle points are offsets from
+  the start shape's top-left corner and the last point is an offset from the end shape's. The
+  route moves with its shapes this way. This was checked against the original's own drawing of
+  the person's G11_Assignment2.vpp. VisualCraft always puts the two ends on the shapes' outlines, so a
+  connector never starts or ends in empty space.
+- The diagram's `connectorStyle` picks how connectors are drawn. lib01.jar `v.cpl.d` static
+  init lists 0 Rectilinear, 1 Oblique, 2 Curve, 4 Round Oblique and 5 Round Rectilinear; 3 is
+  the per-connector "Follow diagram" setting. Line jumps and per-connector overrides are not
+  copied.
+- Connector texts (name, start-end text, far-end text) can be dragged away. VisualCraft keeps
+  the offset and, while the connector is selected, draws a dashed line from each moved text back
+  to its home spot. This follows the person's screenshot of the original's «include» label; the
+  original's own label offset rule was not decompiled.
 
 ## Read from the shipped files
 

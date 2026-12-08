@@ -92,6 +92,50 @@ fn parse_def(text: &str) -> Def {
     Def { name, fields }
 }
 
+/// Model elements written inside their owner's `Child=( {ID:"name":Type { ... }}, ... )` field,
+/// as (type, definition). Visual Paradigm saves a class's attributes and operations this way
+/// as well as in rows of their own.
+fn inline_children(raw: &str) -> Vec<(String, Def)> {
+    let c: Vec<char> = raw.chars().collect();
+    let mut out = vec![];
+    let (mut depth, mut quoted, mut start) = (0i32, false, None);
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if quoted {
+            if ch == '\\' {
+                i += 1;
+            } else if ch == '"' {
+                quoted = false;
+            }
+        } else {
+            match ch {
+                '"' => quoted = true,
+                '{' => {
+                    if depth == 0 {
+                        start = Some(i + 1);
+                    }
+                    depth += 1;
+                }
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(st) = start.take() {
+                            let text: String = c[st..i].iter().collect();
+                            let header = text.split('{').next().unwrap_or("");
+                            let ty = header.rsplit(':').next().unwrap_or("").trim().to_string();
+                            out.push((ty, parse_def(&text)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn num(d: &Def, k: &str) -> f32 {
     d.fields.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)
 }
@@ -206,6 +250,22 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
                 _ => {}
             }
         }
+        // Members saved inside the class's own definition, when they have no rows of their own.
+        if attrs.is_empty() && ops.is_empty() {
+            if let Some(m) = model_by_id.get(model_id) {
+                let def = parse_def(&s(m, "DEFINITION"));
+                for (t, child) in def.fields.get("Child").map(|v| inline_children(v)).unwrap_or_default() {
+                    let name = child.name.clone().unwrap_or_default();
+                    let ty = child.fields.get("type").map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).unwrap_or_default();
+                    let typed = if ty.is_empty() { name.clone() } else { format!("{name} : {ty}") };
+                    match t.as_str() {
+                        "Attribute" | "DBColumn" | "EnumerationLiteral" => attrs.push(typed),
+                        "Operation" => ops.push(if ty.is_empty() { format!("{name}()") } else { format!("{name}() : {ty}") }),
+                        _ => {}
+                    }
+                }
+            }
+        }
         body_from(&attrs, &ops)
     };
     let stereotypes_of = |model_id: &str| -> String {
@@ -243,6 +303,9 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     for d in &diagrams {
         let id = s(d, "ID");
         let mut sk = Sketch::new(&s(d, "NAME"), kind_for(&s(d, "DIAGRAM_TYPE")));
+        if let Some(style) = parse_def(&s(d, "DEFINITION")).fields.get("connectorStyle").and_then(|v| v.trim().parse().ok()).and_then(crate::model::ConnectorStyle::from_vpp) {
+            sk.connectors = style;
+        }
         let mine: Vec<(&HashMap<String, Value>, Def)> = elements.iter().filter(|e| s(e, "DIAGRAM_ID") == id).map(|e| (e, parse_def(&s(e, "DEFINITION")))).collect();
         let by_id: HashMap<String, usize> = mine.iter().enumerate().map(|(i, (e, _))| (s(e, "ID"), i)).collect();
         // Absolute position: shapes inside containers are stored relative to them.
@@ -295,6 +358,10 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             // Only an explicit fill counts; `background` is written for every shape, even unfilled ones.
             n.fill = def.fields.get("_fillColor").and_then(|v| colour(v));
             (n.doc, n.props) = details_of(&model_id);
+            // A note's words are saved as its documentation; show them on the note.
+            if n.name.is_empty() && s(e, "SHAPE_TYPE").eq_ignore_ascii_case("NOTE") {
+                n.name = std::mem::take(&mut n.doc);
+            }
         }
         // Messages and other connectors keep their top-to-bottom order.
         connectors.sort_by(|a, b| num(&mine[*a].1, "y").total_cmp(&num(&mine[*b].1, "y")));
@@ -306,7 +373,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
                 continue;
             }
             let name = def.name.clone().unwrap_or_else(|| model_name(&s(e, "MODEL_ELEMENT_ID")));
-            sk.edge(&s(e, "SHAPE_TYPE"), &from, &to, &name);
+            sk.edge(&s(e, "SHAPE_TYPE"), &from, &to, &name).route = def.fields.get("_points").map(|v| route(v)).unwrap_or_default();
         }
         out.push(sk);
     }
@@ -316,9 +383,34 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     Ok(out)
 }
 
+/// A connector's `_points` ("x,y;x,y;..."): the first and middle points are offsets from the start
+/// shape's top-left corner, the last from the end shape's (worked out from the saved project; see
+/// MECHANICS.md). Fewer than two points mean no saved route.
+fn route(v: &str) -> Vec<[f32; 2]> {
+    let pts: Vec<[f32; 2]> = v
+        .trim_matches('"')
+        .split(';')
+        .filter_map(|p| {
+            let (x, y) = p.split_once(',')?;
+            Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+        })
+        .collect();
+    if pts.len() < 2 { vec![] } else { pts }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_routes_and_inline_members() {
+        assert_eq!(route("\"233,164;233,720;1068,720;436,0;\""), vec![[233.0, 164.0], [233.0, 720.0], [1068.0, 720.0], [436.0, 0.0]]);
+        assert!(route("\"5,5;\"").is_empty());
+        let kids = inline_children("(\n{a1:\"RED\":EnumerationLiteral {\n\tx=1;\n}}, \n{b2:\"size\":Attribute {\n\ttype=\"int\";\n\tnote=\"{not a child}\";\n}}\n)");
+        let got: Vec<(String, String)> = kids.iter().map(|(t, d)| (t.clone(), d.name.clone().unwrap_or_default())).collect();
+        assert_eq!(got, vec![("EnumerationLiteral".into(), "RED".into()), ("Attribute".into(), "size".into())]);
+        assert_eq!(unquote(&kids[1].1.fields["type"]), "int");
+    }
 
     #[test]
     fn reads_definitions() {

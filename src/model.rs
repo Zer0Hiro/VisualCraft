@@ -20,6 +20,49 @@ pub struct Diagram {
     pub kind: String,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    /// How connectors are drawn in this diagram.
+    #[serde(default)]
+    pub connectors: ConnectorStyle,
+}
+
+/// The original's connector styles (the diagram's `connectorStyle` in a .vpp; the numbers are its
+/// own, from lib01.jar `v.cpl.d` static init: 0 Rectilinear, 1 Oblique, 2 Curve, 4 Round Oblique,
+/// 5 Round Rectilinear).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum ConnectorStyle {
+    Rectilinear,
+    /// Straight lines through any bend points.
+    #[default]
+    Oblique,
+    Curve,
+    RoundOblique,
+    RoundRectilinear,
+}
+
+impl ConnectorStyle {
+    pub const ALL: [ConnectorStyle; 5] = [Self::Rectilinear, Self::Oblique, Self::Curve, Self::RoundOblique, Self::RoundRectilinear];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rectilinear => "Rectilinear",
+            Self::Oblique => "Oblique",
+            Self::Curve => "Curve",
+            Self::RoundOblique => "Round Oblique",
+            Self::RoundRectilinear => "Round Rectilinear",
+        }
+    }
+
+    /// From a .vpp `connectorStyle` number.
+    pub fn from_vpp(n: i64) -> Option<Self> {
+        Some(match n {
+            0 => Self::Rectilinear,
+            1 => Self::Oblique,
+            2 => Self::Curve,
+            4 => Self::RoundOblique,
+            5 => Self::RoundRectilinear,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -101,6 +144,18 @@ pub struct Edge {
     pub from_label: String,
     #[serde(default)]
     pub to_label: String,
+    /// A saved route, kept the way Visual Paradigm keeps it (`_points` in a .vpp): the first and
+    /// middle points are offsets from the start shape's top-left corner, the last from the end
+    /// shape's, so the route travels with its shapes. Empty draws a straight line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route: Vec<[f32; 2]>,
+    /// How far the name, start-end text and end-end text were dragged from their usual spots.
+    #[serde(default, skip_serializing_if = "no_offsets")]
+    pub label_offsets: [[f32; 2]; 3],
+}
+
+fn no_offsets(o: &[[f32; 2]; 3]) -> bool {
+    o.iter().all(|p| *p == [0.0, 0.0])
 }
 
 impl Node {
@@ -117,6 +172,9 @@ impl Node {
 }
 
 impl Diagram {
+    pub fn new(id: u64, name: String, kind: String) -> Self {
+        Diagram { id, name, kind, nodes: vec![], edges: vec![], connectors: ConnectorStyle::default() }
+    }
     pub fn node(&self, id: u64) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
@@ -187,11 +245,11 @@ mod tests {
 
     #[test]
     fn remove_drops_dangling_edges() {
-        let mut d = Diagram { id: 1, name: "d".into(), kind: "Class Diagram".into(), nodes: vec![], edges: vec![] };
+        let mut d = Diagram::new(1, "d".into(), "Class Diagram".into());
         for id in [2, 3] {
             d.nodes.push(Node { id, elem: "Class".into(), name: "A".into(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, 10.0, 10.0], fill: None, props: vec![] });
         }
-        d.edges.push(Edge { id: 4, elem: "Association".into(), from: 2, to: 3, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new() });
+        d.edges.push(Edge { id: 4, elem: "Association".into(), from: 2, to: 3, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default() });
         d.remove(&[2]);
         assert!(d.edges.is_empty());
         assert_eq!(d.nodes.len(), 1);

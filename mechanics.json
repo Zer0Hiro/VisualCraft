@@ -380,6 +380,20 @@
       "source": "vpplatform.jar v.crr.p.a(KeyEvent) bytecode 0x003f-0x0052: new javax.swing.Timer(1000, this), setRepeats(false); not used: VisualCraft filters with a search box instead"
     },
     {
+      "name": "connector_styles",
+      "group": "connectors",
+      "value": "0 Rectilinear|1 Oblique|2 Curve|4 Round Oblique|5 Round Rectilinear",
+      "unit": "diagram connectorStyle number",
+      "source": "lib01.jar v.cpl.d static initializer (3 = per-connector Follow Diagram); read from DIAGRAM.DEFINITION connectorStyle in .vpp files"
+    },
+    {
+      "name": "connector_route_rule",
+      "group": "connectors",
+      "value": "first and middle _points offset from start shape top-left; last from end shape top-left",
+      "unit": "rule",
+      "source": "DIAGRAM_ELEMENT _points in the person's G11_Assignment2.vpp, compared with the original's drawing (picture-3); ends are snapped to the shape outlines in VisualCraft"
+    },
+    {
       "name": "type_ahead_timeout",
       "group": "new diagram",
       "value": 1000,

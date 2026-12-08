@@ -1,7 +1,7 @@
 //! Turns a diagram into drawing items once, then paints them on screen or writes them as SVG.
 
 use crate::catalog::{Catalog, ElementSpec, Kind, Line, Shape};
-use crate::model::{Diagram, Edge, Node};
+use crate::model::{ConnectorStyle, Diagram, Edge, Node};
 use crate::shapes::{self, Dash, Fill, LabelAt};
 use eframe::egui::{
     self, epaint::TextShape, pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect,
@@ -235,12 +235,128 @@ pub fn node_items(node: &Node, spec: &ElementSpec, pal: &Palette, out: &mut Vec<
     }
 }
 
-/// The points an edge is drawn through, already clipped to the node outlines.
+/// The points an edge is drawn through, in the diagram's connector style, ending on the shapes.
 pub fn edge_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
+    let pts = base_path(d, e, cat)?;
+    let (a, b) = (d.node(e.from)?, d.node(e.to)?);
+    // Sequence messages stay straight whatever the style.
+    if cat.spec(&a.elem).shape() == Shape::Lifeline || cat.spec(&b.elem).shape() == Shape::Lifeline {
+        return Some(pts);
+    }
+    let routed = e.route.len() >= 2 || e.from == e.to;
+    let square = |pts: Vec<Pos2>| if routed { orthogonal(pts) } else { elbow(a.rect(), b.rect()) };
+    Some(match d.connectors {
+        ConnectorStyle::Oblique => pts,
+        ConnectorStyle::Rectilinear => square(pts),
+        ConnectorStyle::RoundRectilinear => rounded(&square(pts)),
+        ConnectorStyle::RoundOblique => rounded(&pts),
+        ConnectorStyle::Curve => smooth(&if routed { pts } else { elbow(a.rect(), b.rect()) }),
+    })
+}
+
+/// A right-angled route between two boxes: out of the sides that face each other, across at the
+/// middle, and into the other box.
+fn elbow(ra: Rect, rb: Rect) -> Vec<Pos2> {
+    let (ca, cb) = (ra.center(), rb.center());
+    let d = cb - ca;
+    let pts = if d.x.abs() >= d.y.abs() {
+        let (x0, x1) = if d.x >= 0.0 { (ra.right(), rb.left()) } else { (ra.left(), rb.right()) };
+        // Boxes side by side that overlap vertically get one straight line at the shared height.
+        let (lo, hi) = (ra.top().max(rb.top()), ra.bottom().min(rb.bottom()));
+        if lo <= hi {
+            let y = (lo + hi) / 2.0;
+            return vec![pos2(x0, y), pos2(x1, y)];
+        }
+        let mx = (x0 + x1) / 2.0;
+        vec![pos2(x0, ca.y), pos2(mx, ca.y), pos2(mx, cb.y), pos2(x1, cb.y)]
+    } else {
+        let (y0, y1) = if d.y >= 0.0 { (ra.bottom(), rb.top()) } else { (ra.top(), rb.bottom()) };
+        let (lo, hi) = (ra.left().max(rb.left()), ra.right().min(rb.right()));
+        if lo <= hi {
+            let x = (lo + hi) / 2.0;
+            return vec![pos2(x, y0), pos2(x, y1)];
+        }
+        let my = (y0 + y1) / 2.0;
+        vec![pos2(ca.x, y0), pos2(ca.x, my), pos2(cb.x, my), pos2(cb.x, y1)]
+    };
+    pts
+}
+
+/// A saved route with every slanted step turned into a corner.
+fn orthogonal(pts: Vec<Pos2>) -> Vec<Pos2> {
+    let mut out: Vec<Pos2> = vec![];
+    for p in pts {
+        if let Some(&q) = out.last() {
+            if (q.x - p.x).abs() > 0.5 && (q.y - p.y).abs() > 0.5 {
+                out.push(pos2(p.x, q.y));
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Corners rounded off with a radius of up to 12.
+fn rounded(pts: &[Pos2]) -> Vec<Pos2> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    for w in pts.windows(3) {
+        let (a, p, b) = (w[0], w[1], w[2]);
+        let r = 12.0f32.min((p - a).length() / 2.0).min((b - p).length() / 2.0);
+        if r < 0.5 {
+            out.push(p);
+            continue;
+        }
+        let (s, t) = (p - (p - a).normalized() * r, p + (b - p).normalized() * r);
+        for i in 0..=6 {
+            let u = i as f32 / 6.0;
+            out.push(pos2((1.0 - u) * (1.0 - u) * s.x + 2.0 * u * (1.0 - u) * p.x + u * u * t.x, (1.0 - u) * (1.0 - u) * s.y + 2.0 * u * (1.0 - u) * p.y + u * u * t.y));
+        }
+    }
+    out.push(pts[pts.len() - 1]);
+    out
+}
+
+/// A smooth curve through the points' corners (each corner pulls the curve, as control points do).
+fn smooth(pts: &[Pos2]) -> Vec<Pos2> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    // Quadratic pieces between the midpoints of each step, so the curve starts and ends on the
+    // first and last points and bends towards every corner.
+    let mut out = vec![pts[0]];
+    let n = pts.len();
+    for i in 1..n - 1 {
+        let s = if i == 1 { pts[0] } else { pts[i - 1] + (pts[i] - pts[i - 1]) / 2.0 };
+        let t = if i == n - 2 { pts[n - 1] } else { pts[i] + (pts[i + 1] - pts[i]) / 2.0 };
+        let p = pts[i];
+        for k in 1..=10 {
+            let u = k as f32 / 10.0;
+            out.push(pos2((1.0 - u) * (1.0 - u) * s.x + 2.0 * u * (1.0 - u) * p.x + u * u * t.x, (1.0 - u) * (1.0 - u) * s.y + 2.0 * u * (1.0 - u) * p.y + u * u * t.y));
+        }
+    }
+    out
+}
+
+/// The points an edge is drawn through before the diagram's connector style is applied.
+fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let a = d.node(e.from)?;
     let b = d.node(e.to)?;
     let (ra, rb) = (a.rect(), b.rect());
     let (sa, sb) = (cat.spec(&a.elem).shape(), cat.spec(&b.elem).shape());
+    // A saved route (from a .vpp) is drawn as saved; lifelines keep their own rules.
+    if e.route.len() >= 2 && sa != Shape::Lifeline && sb != Shape::Lifeline {
+        let n = e.route.len();
+        let mut pts: Vec<Pos2> = e.route.iter().enumerate().map(|(i, p)| (if i + 1 == n { rb.min } else { ra.min }) + vec2(p[0], p[1])).collect();
+        // Both ends always land on their shapes' outlines (a saved end can sit off an oval, or
+        // away from a shape that has since been resized): each is moved onto the outline in its
+        // own direction from the shape's centre, so an end already on the outline stays put.
+        pts[0] = shapes::boundary_point(sa, ra, pts[0]);
+        pts[n - 1] = shapes::boundary_point(sb, rb, pts[n - 1]);
+        return Some(pts);
+    }
     if e.from == e.to {
         let x = ra.right();
         let y = ra.center().y;
@@ -301,8 +417,6 @@ pub fn edge_items(d: &Diagram, e: &Edge, cat: &Catalog, pal: &Palette, out: &mut
         Line::Dotted => (1.3, Dash::Dotted),
         Line::Thick => (3.0, Dash::Solid),
     };
-    let mid = if n % 2 == 0 { pts[n / 2 - 1].lerp(pts[n / 2], 0.5) } else { pts[n / 2] };
-    let (start, end) = (pts[0], pts[n - 1]);
     out.push(Item::Poly { pts, closed: false, fill: None, stroke: Some((w, pal.ink, dash)) });
     for p in head.into_iter().chain(tail) {
         let fill = match p.fill {
@@ -312,6 +426,50 @@ pub fn edge_items(d: &Diagram, e: &Edge, cat: &Catalog, pal: &Palette, out: &mut
         };
         out.push(Item::Poly { pts: p.pts, closed: p.closed, fill, stroke: Some((p.width.max(1.2), pal.ink, Dash::Solid)) });
     }
+    for l in edge_labels(d, e, cat) {
+        out.push(Item::Text { pos: l.pos, anchor: l.anchor, text: l.text, size: SMALL_SIZE, color: pal.label, italic: false, wrap: (l.slot == 0).then_some(220.0), vertical: false });
+    }
+}
+
+/// One piece of text on a connector: its name (slot 0) or the text at its start (1) or end (2).
+pub struct EdgeLabel {
+    pub slot: usize,
+    /// Where it sits on the connector when it hasn't been moved; a moved label is tied back here.
+    pub home: Pos2,
+    pub pos: Pos2,
+    pub anchor: Align2,
+    pub text: String,
+}
+
+impl EdgeLabel {
+    /// Roughly the area the text covers, for clicking it.
+    pub fn rect(&self) -> Rect {
+        let lines = self.text.lines().count().max(1) as f32;
+        let w = self.text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * SMALL_SIZE * 0.55;
+        let size = vec2(w.min(220.0) + 4.0, lines * SMALL_SIZE * 1.3);
+        self.anchor.anchor_size(self.pos, size)
+    }
+}
+
+/// The texts on a connector and where they go, moved by its `label_offsets`.
+pub fn edge_labels(d: &Diagram, e: &Edge, cat: &Catalog) -> Vec<EdgeLabel> {
+    let spec = cat.spec(&e.elem);
+    let Kind::Edge(_) = spec.kind else { return vec![] };
+    let Some(pts) = edge_path(d, e, cat) else { return vec![] };
+    let n = pts.len();
+    if n < 2 {
+        return vec![];
+    }
+    let dir_end = (pts[n - 1] - pts[n - 2]).normalized();
+    let dir_start = (pts[0] - pts[1]).normalized();
+    let mid = if n % 2 == 0 { pts[n / 2 - 1].lerp(pts[n / 2], 0.5) } else { pts[n / 2] };
+    let mut out = vec![];
+    let mut push = |slot: usize, home: Pos2, at: Pos2, anchor: Align2, text: String| {
+        if !text.is_empty() {
+            let o = e.label_offsets[slot];
+            out.push(EdgeLabel { slot, home, pos: at + vec2(o[0], o[1]), anchor, text });
+        }
+    };
     let mut label = e.name.clone();
     if let Some(k) = &spec.keyword {
         label = if label.is_empty() { k.clone() } else { format!("{k} {label}") };
@@ -334,18 +492,15 @@ pub fn edge_items(d: &Diagram, e: &Edge, cat: &Catalog, pal: &Palette, out: &mut
         };
         label = implied.to_string();
     }
-    if !label.is_empty() {
-        out.push(Item::Text { pos: mid + vec2(0.0, -4.0), anchor: Align2::CENTER_BOTTOM, text: label, size: SMALL_SIZE, color: pal.label, italic: false, wrap: Some(220.0), vertical: false });
-    }
-    let end_label = |p: Pos2, dir: Vec2, s: &str, out: &mut Vec<Item>| {
-        if s.is_empty() {
-            return;
-        }
+    push(0, mid, mid + vec2(0.0, -4.0), Align2::CENTER_BOTTOM, label);
+    // End texts sit beside the line just short of each end (the path here isn't shortened for
+    // arrowheads, so its first and last points are the ends themselves).
+    for (slot, tip, dir, s) in [(1, pts[0], dir_start, &e.from_label), (2, pts[n - 1], dir_end, &e.to_label)] {
         let nrm = vec2(-dir.y, dir.x);
-        out.push(text(p - dir * 18.0 + nrm * 10.0, Align2::CENTER_CENTER, s, SMALL_SIZE, pal.label));
-    };
-    end_label(start + dir_start * inset_start, dir_start, &e.from_label, out);
-    end_label(end + dir_end * inset_end, dir_end, &e.to_label, out);
+        let home = tip - dir * 18.0;
+        push(slot, home, home + nrm * 10.0, Align2::CENTER_CENTER, s.clone());
+    }
+    out
 }
 
 pub fn diagram_items(d: &Diagram, cat: &Catalog, pal: &Palette) -> Vec<Item> {
@@ -421,7 +576,39 @@ pub fn paint(painter: &Painter, items: &[Item], view: &View) {
             }
             Item::Text { pos, anchor, text, size, color, italic, wrap, vertical } => {
                 let size = size * z;
-                if size < 3.0 || text.is_empty() {
+                if text.is_empty() {
+                    continue;
+                }
+                if size < 3.0 {
+                    // Too small to read: a faint bar per line, so zoomed-out diagrams still show
+                    // where the text is, as the original does.
+                    if *vertical {
+                        continue;
+                    }
+                    let wrap_w = wrap.map(|w| w * z).unwrap_or(f32::INFINITY);
+                    let line_h = size * 1.25;
+                    let lines: Vec<&str> = text.lines().collect();
+                    let top = view.to_screen(*pos).y
+                        - match anchor.y() {
+                            egui::Align::Min => 0.0,
+                            egui::Align::Center => line_h * lines.len() as f32 / 2.0,
+                            egui::Align::Max => line_h * lines.len() as f32,
+                        };
+                    let x = view.to_screen(*pos).x;
+                    let faint = color.gamma_multiply(0.45);
+                    for (i, line) in lines.iter().enumerate() {
+                        let w = (line.chars().count() as f32 * size * 0.5).min(wrap_w);
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        let left = match anchor.x() {
+                            egui::Align::Min => x,
+                            egui::Align::Center => x - w / 2.0,
+                            egui::Align::Max => x - w,
+                        };
+                        let y = top + line_h * (i as f32 + 0.5);
+                        painter.rect_filled(Rect::from_min_size(pos2(left, y - size * 0.3), vec2(w, (size * 0.6).max(0.5))), 0.0, faint);
+                    }
                     continue;
                 }
                 let font = FontId::new(size, FontFamily::Proportional);

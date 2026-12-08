@@ -12,7 +12,7 @@ struct Builder<'a> {
 impl<'a> Builder<'a> {
     fn new(p: &'a mut Project, cat: &'a Catalog, name: &str, kind: &str) -> Self {
         let id = p.new_id();
-        Builder { p, cat, d: Diagram { id, name: name.into(), kind: kind.into(), nodes: vec![], edges: vec![] } }
+        Builder { p, cat, d: Diagram::new(id, name.into(), kind.into()) }
     }
     fn node(&mut self, elem: &str, name: &str, x: f32, y: f32, body: Option<&str>, size: Option<(f32, f32)>) -> u64 {
         let spec = self.cat.spec(elem);
@@ -42,6 +42,8 @@ impl<'a> Builder<'a> {
             doc: String::new(),
             from_label: labels.0.into(),
             to_label: labels.1.into(),
+            route: vec![],
+            label_offsets: Default::default(),
         });
     }
     fn finish(self) {

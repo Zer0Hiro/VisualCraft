@@ -40,6 +40,7 @@ enum Drag {
     Resize { id: u64, handle: usize, orig: Rect },
     Marquee { start: Pos2 },
     Connect { from: u64, elem: String },
+    Label { edge: u64, slot: usize, start: Pos2, orig: [f32; 2] },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +48,8 @@ enum Hit {
     None,
     Node(u64),
     Edge(u64),
+    /// A connector's text: the connector and which text (0 name, 1 start end, 2 far end).
+    Label(u64, usize),
     Handle(u64, usize),
     Connector(u64),
 }
@@ -131,6 +134,10 @@ pub struct App {
     scroll_zooms: bool,
     /// Name typed for a new shape detail in the properties panel.
     new_detail: String,
+    /// The Settings window is open.
+    settings_open: bool,
+    /// The settings as last saved, to notice changes.
+    prefs: Prefs,
 }
 
 impl App {
@@ -176,11 +183,66 @@ impl App {
             close_now: false,
             scroll_zooms: false,
             new_detail: String::new(),
+            settings_open: false,
+            prefs: Prefs::default(),
         };
+        // Your settings from last time; pictures for checks and tests use the defaults.
+        if !cfg!(test) && app.screenshot_path.is_none() {
+            app.set_prefs(load_prefs());
+        }
+        app.prefs = app.current_prefs();
         if let Some(p) = open {
             app.run_pending(Pending::Open(Some(p)));
         }
         app
+    }
+
+    // ----- settings ------------------------------------------------------
+
+    fn current_prefs(&self) -> Prefs {
+        Prefs { dark: self.dark, show_grid: self.show_grid, snap: self.snap, show_props: self.show_props, scroll_zooms: self.scroll_zooms }
+    }
+
+    fn set_prefs(&mut self, p: Prefs) {
+        (self.dark, self.show_grid, self.snap, self.show_props, self.scroll_zooms) = (p.dark, p.show_grid, p.snap, p.show_props, p.scroll_zooms);
+    }
+
+    /// The Settings window. Changes apply at once and are remembered for next time.
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.settings_open;
+        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).default_width(340.0).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(RichText::new("APPEARANCE").small().strong().weak());
+            ui.horizontal(|ui| {
+                ui.label("Theme");
+                ui.add_space(12.0);
+                for (dark, label) in [(false, "Light"), (true, "Dark")] {
+                    let on = self.dark == dark;
+                    if ui.add(egui::Button::selectable(on, RichText::new(label).color(if on { Color32::WHITE } else { ui.visuals().text_color() })).corner_radius(CornerRadius::same(12))).clicked() {
+                        self.dark = dark;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("CANVAS").small().strong().weak());
+            ui.checkbox(&mut self.show_grid, "Show grid");
+            ui.checkbox(&mut self.snap, "Snap to grid");
+            ui.checkbox(&mut self.show_props, "Always show the properties panel");
+            ui.add_space(8.0);
+            ui.label(RichText::new("TOUCHPAD AND MOUSE").small().strong().weak());
+            ui.checkbox(&mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
+            ui.add_space(8.0);
+            if ui.button("Reset to defaults").clicked() {
+                self.set_prefs(Prefs::default());
+            }
+        });
+        self.settings_open = open;
+        let now = self.current_prefs();
+        if now != self.prefs {
+            if !cfg!(test) && self.screenshot_path.is_none() {
+                save_prefs(&now);
+            }
+            self.prefs = now;
+        }
     }
 
     // ----- small helpers -------------------------------------------------
@@ -288,7 +350,7 @@ impl App {
             Pending::New => {
                 let mut p = Project { name: "Untitled project".into(), diagrams: vec![], next_id: 0 };
                 let id = p.new_id();
-                p.diagrams.push(Diagram { id, name: "Class Diagram 1".into(), kind: "Class Diagram".into(), nodes: vec![], edges: vec![] });
+                p.diagrams.push(Diagram::new(id, "Class Diagram 1".into(), "Class Diagram".into()));
                 self.replace_project(p, None);
                 self.status = "New project".into();
             }
@@ -525,7 +587,7 @@ impl App {
         self.checkpoint();
         let id = self.project.new_id();
         if let Some(d) = self.diagram_mut() {
-            d.edges.push(Edge { id, elem: elem.into(), from, to, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new() });
+            d.edges.push(Edge { id, elem: elem.into(), from, to, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default() });
         }
         self.last_connector.insert(kind, elem.into());
         self.sel = vec![id];
@@ -736,6 +798,14 @@ impl App {
                 }
             }
         }
+        // Connector texts sit on top of everything, so they can be picked up and moved.
+        if self.tool == Tool::Select {
+            for e in d.edges.iter().rev() {
+                if let Some(l) = render::edge_labels(d, e, &self.cat).into_iter().find(|l| l.rect().expand(tol * 0.5).contains(p)) {
+                    return Hit::Label(e.id, l.slot);
+                }
+            }
+        }
         for n in d.nodes.iter().rev() {
             let r = n.rect();
             let shape = self.cat.spec(&n.elem).shape();
@@ -809,6 +879,7 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(bg)).show(ui, |ui| self.canvas(ui));
 
         self.new_diagram_window(&ctx);
+        self.settings_window(&ctx);
         self.rename_window(&ctx);
         self.confirm_window(&ctx);
 
@@ -1018,6 +1089,10 @@ impl App {
                 ui.checkbox(&mut self.show_props, "Always show properties");
                 ui.checkbox(&mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
                 ui.checkbox(&mut self.dark, "Dark mode");
+                ui.separator();
+                if ui.button("Settings…").clicked() {
+                    self.settings_open = true;
+                }
             });
             ui.menu_button("Arrange", |ui| self.arrange_menu(ui));
             ui.separator();
@@ -1040,17 +1115,25 @@ impl App {
 
     /// Save, Export and the theme toggle. `reversed` for a right-to-left layout.
     fn save_group(&mut self, ui: &mut egui::Ui, reversed: bool) {
-        let mut order = [0, 1];
+        let mut order = [0, 1, 2];
         if reversed {
             order.reverse();
         }
         for i in order {
-            if i == 0 {
-                if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+S").clicked() {
-                    self.save(false, Pending::None);
+            match i {
+                0 => {
+                    if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+S").clicked() {
+                        self.save(false, Pending::None);
+                    }
                 }
-            } else {
-                ui.menu_button("Export", |ui| self.export_menu(ui));
+                1 => {
+                    ui.menu_button("Export", |ui| self.export_menu(ui));
+                }
+                _ => {
+                    if ui.button("Settings").on_hover_text("Theme (light or dark), grid, touchpad").clicked() {
+                        self.settings_open = !self.settings_open;
+                    }
+                }
             }
         }
     }
@@ -1436,6 +1519,18 @@ impl App {
         let mut pname = self.project.name.clone();
         let r = ui.add(egui::TextEdit::singleline(&mut pname).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.project.name = pname);
+        ui.add_space(6.0);
+        ui.label("Connectors");
+        let mut style = self.project.diagrams[idx].connectors;
+        egui::ComboBox::from_id_salt(("connectors", idx)).selected_text(style.label()).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+            for s in model::ConnectorStyle::ALL {
+                ui.selectable_value(&mut style, s, s.label());
+            }
+        });
+        if style != self.project.diagrams[idx].connectors {
+            self.checkpoint();
+            self.project.diagrams[idx].connectors = style;
+        }
         ui.add_space(12.0);
         let d = &self.project.diagrams[idx];
         ui.label(RichText::new(format!("{} shapes, {} connectors", d.nodes.len(), d.edges.len())).weak());
@@ -1826,7 +1921,7 @@ impl App {
             if let Some(p) = dpos {
                 self.context_hit = self.hit(p);
                 match self.context_hit {
-                    Hit::Node(id) | Hit::Edge(id) if !self.sel.contains(&id) => self.sel = vec![id],
+                    Hit::Node(id) | Hit::Edge(id) | Hit::Label(id, _) if !self.sel.contains(&id) => self.sel = vec![id],
                     _ => {}
                 }
             }
@@ -1864,6 +1959,12 @@ impl App {
                         self.drag = Drag::Move { start: p, orig };
                     }
                     (Tool::Select, Hit::Edge(id)) => self.sel = vec![id],
+                    (Tool::Select, Hit::Label(edge, slot)) => {
+                        self.sel = vec![edge];
+                        let orig = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == edge)).map(|e| e.label_offsets[slot]).unwrap_or_default();
+                        self.checkpoint();
+                        self.drag = Drag::Label { edge, slot, start: p, orig };
+                    }
                     (Tool::Select, Hit::None) => {
                         if !shift {
                             self.sel.clear();
@@ -1921,6 +2022,15 @@ impl App {
                         self.update_node(id, |n| n.set_rect(r));
                     }
                 }
+                Drag::Label { edge, slot, start, orig } => {
+                    if let Some(p) = dpos {
+                        let (edge, slot, off) = (*edge, *slot, p - *start);
+                        let moved = [orig[0] + off.x, orig[1] + off.y];
+                        if let Some(e) = self.diagram_mut().and_then(|d| d.edge_mut(edge)) {
+                            e.label_offsets[slot] = moved;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -1956,6 +2066,12 @@ impl App {
                         self.undo.pop();
                     }
                 }
+                Drag::Label { edge, slot, orig, .. } => {
+                    let unchanged = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == edge)).is_none_or(|e| e.label_offsets[slot] == orig);
+                    if unchanged {
+                        self.undo.pop();
+                    }
+                }
                 _ => {}
             }
         }
@@ -1971,7 +2087,7 @@ impl App {
                 }
                 Tool::Connect(_) => {}
                 Tool::Select => match self.hit(p) {
-                    Hit::Node(id) | Hit::Edge(id) => {
+                    Hit::Node(id) | Hit::Edge(id) | Hit::Label(id, _) => {
                         if shift {
                             if let Some(i) = self.sel.iter().position(|s| *s == id) {
                                 self.sel.remove(i);
@@ -1989,7 +2105,7 @@ impl App {
         }
         if resp.double_clicked() {
             if let Some(p) = dpos {
-                if let Hit::Node(id) | Hit::Edge(id) = self.hit(p) {
+                if let Hit::Node(id) | Hit::Edge(id) | Hit::Label(id, _) = self.hit(p) {
                     self.sel = vec![id];
                     self.start_editing_selected();
                 }
@@ -2010,6 +2126,7 @@ impl App {
                     Hit::Connector(_) => CursorIcon::Crosshair,
                     Hit::Node(_) => CursorIcon::Grab,
                     Hit::Edge(_) => CursorIcon::PointingHand,
+                    Hit::Label(..) => CursorIcon::Move,
                     Hit::None => CursorIcon::Default,
                 },
             };
@@ -2059,6 +2176,17 @@ impl App {
                     painter.add(egui::Shape::line(pts.clone(), Stroke::new(6.0, ACCENT.gamma_multiply(0.3))));
                     for p in [pts[0], pts[pts.len() - 1]] {
                         painter.circle_filled(p, 4.0, ACCENT);
+                    }
+                }
+                // Moved texts show which connector they still belong to.
+                for l in render::edge_labels(d, e, &self.cat) {
+                    let r = view.rect_to_screen(l.rect());
+                    painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, ACCENT.gamma_multiply(0.6)), StrokeKind::Outside);
+                    if e.label_offsets[l.slot] != [0.0, 0.0] {
+                        let home = view.to_screen(l.home);
+                        let to = r.expand(2.0).clamp(home);
+                        painter.extend(egui::Shape::dashed_line(&[home, to], Stroke::new(1.2, ACCENT), 5.0, 3.0));
+                        painter.circle_filled(home, 3.0, ACCENT);
                     }
                 }
             }
@@ -2147,7 +2275,7 @@ impl App {
 
     fn context_menu(&mut self, ui: &mut egui::Ui) {
         match self.context_hit {
-            Hit::Node(_) | Hit::Edge(_) => {
+            Hit::Node(_) | Hit::Edge(_) | Hit::Label(..) => {
                 if ui.button("Rename").clicked() {
                     self.start_editing_selected();
                     ui.close();
@@ -2280,7 +2408,7 @@ impl App {
             let id = self.project.new_id();
             let count = self.project.diagrams.iter().filter(|d| d.kind == kind).count() + 1;
             let name = if nd.name.trim().is_empty() { format!("{kind} {count}") } else { nd.name.trim().to_string() };
-            self.project.diagrams.push(Diagram { id, name, kind: kind.clone(), nodes: vec![], edges: vec![] });
+            self.project.diagrams.push(Diagram::new(id, name, kind.clone()));
             self.current = self.project.diagrams.len() - 1;
             self.sel.clear();
             self.tool = Tool::Select;
@@ -2433,11 +2561,9 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
             // Tiny (not zero-sized) end shapes so the boundary maths stays finite.
             let dot = |id: u64, x: f32| Node { id, elem: "Gate".into(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [x - 1.0, -1.0, 2.0, 2.0], fill: None, props: vec![] };
             let d = Diagram {
-                id: 0,
-                name: String::new(),
-                kind: String::new(),
                 nodes: vec![dot(1, 0.0), dot(2, r.width())],
-                edges: vec![Edge { id: 3, elem: spec.id.clone(), from: 1, to: 2, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new() }],
+                edges: vec![Edge { id: 3, elem: spec.id.clone(), from: 1, to: 2, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default() }],
+                ..Diagram::new(0, String::new(), String::new())
             };
             render::edge_items(&d, &d.edges[0], icon_catalog(), pal, &mut items);
             View { origin: pos2(r.left(), r.center().y), pan: Vec2::ZERO, zoom: 1.0 }
@@ -2543,6 +2669,33 @@ fn config_dir() -> Option<PathBuf> {
         .map(|d| d.join("visualcraft"))
 }
 
+/// Settings remembered between runs (settings.json in the config folder).
+#[derive(Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Prefs {
+    dark: bool,
+    show_grid: bool,
+    snap: bool,
+    show_props: bool,
+    scroll_zooms: bool,
+}
+
+fn load_prefs() -> Prefs {
+    config_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_prefs(p: &Prefs) {
+    if let Some(d) = config_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        if let Ok(s) = serde_json::to_string_pretty(p) {
+            let _ = std::fs::write(d.join("settings.json"), s);
+        }
+    }
+}
+
 fn load_recent() -> Vec<PathBuf> {
     config_dir()
         .and_then(|d| std::fs::read_to_string(d.join("recent.json")).ok())
@@ -2604,6 +2757,34 @@ mod tests {
         for k in list("use_case_multiline_details") {
             assert!(model::USE_CASE_DETAILS.iter().any(|(n, kind)| *n == k && matches!(kind, model::DetailKind::Lines)), "{k}");
         }
+    }
+
+    /// A connector's ends always touch its shapes, even when its saved route points elsewhere, and
+    /// its texts can be picked up on their own (moved ones stay tied to their connector).
+    #[test]
+    fn connector_ends_touch_shapes_and_texts_can_be_picked() {
+        let mut app = App::new(None, None);
+        let cat = Catalog::load();
+        let d = app.diagram_mut().unwrap();
+        let ei = d.edges.iter().position(|e| e.from != e.to).unwrap();
+        d.edges[ei].name = "hello".into();
+        d.edges[ei].route = vec![[-200.0, -200.0], [600.0, 600.0]];
+        let d = app.diagram().unwrap();
+        let e = &d.edges[ei];
+        let path = render::edge_path(d, e, &cat).unwrap();
+        for (p, id) in [(path[0], e.from), (path[path.len() - 1], e.to)] {
+            let r = d.node(id).unwrap().rect();
+            assert!(r.expand(0.5).contains(p) && !r.shrink(1.0).contains(p), "{p:?} is not on {r:?}");
+        }
+        let label = render::edge_labels(d, e, &cat).into_iter().find(|l| l.slot == 0).unwrap();
+        let (id, home) = (e.id, label.home);
+        assert!(app.hit(label.rect().center()) == Hit::Label(id, 0));
+        // Moving the text keeps its home on the connector.
+        app.diagram_mut().unwrap().edge_mut(id).unwrap().label_offsets[0] = [40.0, 30.0];
+        let d = app.diagram().unwrap();
+        let moved = render::edge_labels(d, d.edges.iter().find(|e| e.id == id).unwrap(), &cat).into_iter().find(|l| l.slot == 0).unwrap();
+        assert_eq!(moved.home, home);
+        assert_eq!(moved.pos - label.pos, vec2(40.0, 30.0));
     }
 
     /// Selecting a shape opens its properties without the panel growing a little every frame.

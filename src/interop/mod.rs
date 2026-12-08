@@ -194,6 +194,8 @@ pub struct Sketch {
     pub edges: Vec<SEdge>,
     /// The file asks for left-to-right layout (Mermaid LR, PlantUML "left to right", DOT rankdir=LR).
     pub horizontal: bool,
+    /// How the file draws its connectors.
+    pub connectors: crate::model::ConnectorStyle,
     keys: HashMap<String, usize>,
 }
 
@@ -220,6 +222,8 @@ pub struct SEdge {
     pub name: String,
     pub from_label: String,
     pub to_label: String,
+    /// See `Edge::route`.
+    pub route: Vec<[f32; 2]>,
 }
 
 impl Sketch {
@@ -288,7 +292,8 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
             s.kind.clone()
         };
         let connector = default_connector(cat, &kind);
-        let mut d = Diagram { id: p.new_id(), name: if s.name.is_empty() { kind.clone() } else { s.name.clone() }, kind, nodes: vec![], edges: vec![] };
+        let mut d = Diagram::new(p.new_id(), if s.name.is_empty() { kind.clone() } else { s.name.clone() }, kind);
+        d.connectors = s.connectors;
         let mut ids: HashMap<&str, u64> = HashMap::new();
         let mut unplaced = vec![];
         for n in &s.nodes {
@@ -334,6 +339,8 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                 doc: String::new(),
                 from_label: e.from_label.clone(),
                 to_label: e.to_label.clone(),
+                route: e.route.clone(),
+                label_offsets: Default::default(),
             });
         }
         place(&mut d, &unplaced, cat, s.horizontal);

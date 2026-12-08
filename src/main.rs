@@ -5,6 +5,7 @@ mod catalog;
 mod interop;
 mod layout;
 mod model;
+mod pinch;
 mod render;
 mod sample;
 mod shapes;
@@ -40,5 +41,9 @@ fn main() -> eframe::Result<()> {
         }
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("VisualCraft", options, Box::new(move |_cc| Ok(Box::new(app::App::new(screenshot, open)))))
+    eframe::run_native("VisualCraft", options, Box::new(move |cc| {
+        let mut app = app::App::new(screenshot, open);
+        app.pinch = pinch::start(cc);
+        Ok(Box::new(app))
+    }))
 }

@@ -132,6 +132,8 @@ pub struct App {
     close_now: bool,
     /// Two-finger scrolling zooms instead of panning (touchpads without pinch support).
     scroll_zooms: bool,
+    /// Touchpad pinches the window system doesn't pass on (Linux Wayland).
+    pub pinch: Option<crate::pinch::Pinch>,
     /// Name typed for a new shape detail in the properties panel.
     new_detail: String,
     /// The Settings window is open.
@@ -182,6 +184,7 @@ impl App {
             file_window: None,
             close_now: false,
             scroll_zooms: false,
+            pinch: None,
             new_detail: String::new(),
             settings_open: false,
             prefs: Prefs::default(),
@@ -1540,7 +1543,7 @@ impl App {
             "Pick a shape on the left, then click the canvas.",
             "Select a shape and drag its blue dot onto another shape to connect them.",
             "Double-click a shape to rename it.",
-            "Scroll to pan, Ctrl+scroll to zoom.",
+            "Scroll to pan; pinch or Ctrl+scroll to zoom.",
             "Arrange > Tidy up layout sorts shapes into layers.",
         ] {
             ui.label(RichText::new(format!("• {tip}")).small());
@@ -1844,10 +1847,13 @@ impl App {
         }
 
         // Zoom and pan with the wheel or trackpad.
+        let pinched = self.pinch.as_ref().map_or(1.0, |p| p.take());
         if resp.hovered() {
-            // Pinch and Ctrl + scroll arrive as zoom. Linux touchpads don't send pinch to apps,
-            // so "Scroll zooms" turns two-finger up/down scrolling into zoom instead.
+            // Pinch and Ctrl + scroll arrive as zoom; on Linux Wayland pinches come from our own
+            // listener (see pinch.rs). "Scroll zooms" turns two-finger up/down scrolling into zoom
+            // for touchpads that can't pinch.
             let (scroll, zoom_delta, hover, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos(), i.modifiers.shift));
+            let zoom_delta = zoom_delta * pinched;
             if zoom_delta != 1.0 {
                 self.zoom_by(zoom_delta, hover);
             } else if self.scroll_zooms && !shift && scroll.y != 0.0 {

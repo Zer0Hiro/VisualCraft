@@ -14,5 +14,13 @@ quick-xml = "0.41"
 flate2 = "1"
 base64 = "0.22"
 
+# Touchpad pinch on Linux: winit doesn't pass Wayland pinch gestures on, so we listen for them on
+# the app's own Wayland connection (these crates are already used by winit).
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+
 [profile.release]
 opt-level = 3

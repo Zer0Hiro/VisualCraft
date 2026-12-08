@@ -28,7 +28,8 @@ const ZOOM_STEP: f32 = 0.1;
 /// (v.ceq.lv.a(MouseWheelEvent, JScrollBar, JScrollBar) bytecode 82-94), with Java's usual
 /// scroll amount of 3.
 pub const WHEEL_LINE_PX: f32 = 30.0;
-const ACCENT: Color32 = Color32::from_rgb(99, 102, 241);
+/// A deep royal blue, as in the cards design the person picked.
+const ACCENT: Color32 = Color32::from_rgb(29, 43, 226);
 
 #[derive(Clone, PartialEq)]
 enum Tool {
@@ -941,15 +942,40 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 
         let wide = ctx.content_rect().width() >= 1100.0;
-        egui::Panel::top("menu").show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("status").exact_size(26.0).show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("left").default_size(if wide { 250.0 } else { 200.0 }).min_size(170.0).show(ui, |ui| self.left_panel(ui));
+        // Floating white cards on a soft grey backdrop: the sidebar and properties run full
+        // height, the toolbar card sits over the canvas between them.
+        let dark = self.dark;
+        let around = |l: i8, r: i8, t: i8, b: i8| egui::Frame::new().fill(backdrop(dark)).inner_margin(egui::Margin { left: l, right: r, top: t, bottom: b });
+        let fill = |ui: &mut egui::Ui| ui.set_min_size(ui.available_size());
+        egui::Panel::left("left").show_separator_line(false).frame(around(12, 6, 12, 12)).default_size(if wide { 270.0 } else { 220.0 }).min_size(190.0).show(ui, |ui| {
+            card(dark).show(ui, |ui| {
+                fill(ui);
+                self.left_panel(ui)
+            });
+        });
         // On narrow screens the properties panel only opens for a selection, leaving room to draw.
         if wide || self.show_props || !self.sel.is_empty() {
-            egui::Panel::right("right").default_size(if wide { 270.0 } else { 230.0 }).min_size(200.0).show(ui, |ui| self.right_panel(ui));
+            egui::Panel::right("right").show_separator_line(false).frame(around(6, 12, 12, 12)).default_size(if wide { 290.0 } else { 250.0 }).min_size(220.0).show(ui, |ui| {
+                card(dark).show(ui, |ui| {
+                    fill(ui);
+                    self.right_panel(ui)
+                });
+            });
         }
-        let bg = if self.dark { Color32::from_rgb(15, 23, 42) } else { Color32::from_rgb(248, 250, 252) };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg)).show(ui, |ui| self.canvas(ui));
+        egui::Panel::top("menu").show_separator_line(false).frame(around(6, 6, 12, 6)).show(ui, |ui| {
+            card(dark).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                self.top_bar(ui)
+            });
+        });
+        egui::Panel::bottom("status").show_separator_line(false).frame(around(10, 10, 0, 4)).exact_size(26.0).show(ui, |ui| self.status_bar(ui));
+        let bg = if dark { Color32::from_rgb(15, 19, 28) } else { Color32::from_rgb(247, 248, 250) };
+        egui::CentralPanel::default().frame(around(6, 6, 6, 6)).show(ui, |ui| {
+            egui::Frame::new().fill(bg).stroke(Stroke::new(1.0, card_line(dark))).corner_radius(16).show(ui, |ui| {
+                fill(ui);
+                self.canvas(ui)
+            });
+        });
 
         self.new_diagram_window(&ctx);
         self.settings_window(&ctx);
@@ -1129,13 +1155,21 @@ impl App {
     // ----- panels ---------------------------------------------------------
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-            paint_logo(ui.painter(), logo);
-            ui.label(RichText::new("VisualCraft").strong().size(15.0));
-            ui.add_space(8.0);
-            ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            // Where you are: project / diagram, like a breadcrumb.
+            // It takes only the room the buttons leave, and is cut short (or left out) to fit.
+            let here = self.diagram().map(|d| d.name.clone()).unwrap_or_default();
+            let room = (ui.available_width() - 620.0).min(380.0);
+            if room > 80.0 {
+                let strong = ui.visuals().strong_text_color();
+                let project = self.project.name.clone();
+                ui.allocate_ui_with_layout(vec2(room, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_max_width(room);
+                    ui.add(egui::Label::new(RichText::new(format!("{project} /")).weak().size(14.0)).truncate());
+                    ui.add(egui::Label::new(RichText::new(here).strong().size(14.0).color(strong)).truncate());
+                });
+                ui.add_space(6.0);
+            }
             ui.menu_button("File", |ui| self.file_menu(ui));
             ui.menu_button("Edit", |ui| self.edit_menu(ui));
             ui.menu_button("View", |ui| {
@@ -1172,14 +1206,14 @@ impl App {
                 self.do_redo();
             }
             // The right-hand group only gets its own corner when there is room for it.
-            if ui.available_width() > 230.0 {
+            // (A wrapping row reports its full width as available, so measure from the cursor.)
+            if ui.max_rect().right() - ui.cursor().left() > 300.0 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.save_group(ui, true));
             } else {
                 ui.separator();
                 self.save_group(ui, false);
             }
         });
-        ui.add_space(4.0);
     }
 
     /// Save, Export and the theme toggle. `reversed` for a right-to-left layout.
@@ -1359,9 +1393,17 @@ impl App {
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
+        // The brand heads the sidebar, as in the cards design.
+        ui.horizontal(|ui| {
+            let (logo, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+            paint_logo(ui.painter(), logo);
+            ui.label(RichText::new("VisualCraft").strong().size(17.0).color(ACCENT));
+        });
+        ui.add_space(8.0);
+        ui.separator();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("DIAGRAMS").small().strong().weak());
+            section(ui, "Diagrams");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("+ New").on_hover_text("Ctrl+N").clicked() {
                     self.open_new_diagram();
@@ -1427,7 +1469,7 @@ impl App {
         }
 
         ui.separator();
-        ui.label(RichText::new("SHAPES").small().strong().weak());
+        section(ui, "Shapes");
         ui.add(egui::TextEdit::singleline(&mut self.palette_query).hint_text("Search shapes").desired_width(f32::INFINITY));
         ui.add_space(4.0);
         let Some(kind) = self.diagram().map(|d| d.kind.clone()) else {
@@ -1517,7 +1559,7 @@ impl App {
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(RichText::new("PROPERTIES").small().strong().weak());
+        section(ui, "Properties");
         ui.add_space(4.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let Some(d) = self.diagram() else {
@@ -2608,30 +2650,81 @@ impl App {
 // Free helpers
 // ---------------------------------------------------------------------------
 
+/// The soft grey the cards float on.
+fn backdrop(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(9, 12, 18)
+    } else {
+        Color32::from_rgb(238, 239, 242)
+    }
+}
+
+/// A card's fill: white (or slate in dark mode).
+fn card_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(21, 26, 36)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// The hairline around cards, outlined buttons and the selected row.
+fn card_line(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(44, 50, 64)
+    } else {
+        Color32::from_rgb(226, 228, 233)
+    }
+}
+
+/// A floating card: rounded, a hairline border and a faint shadow.
+fn card(dark: bool) -> egui::Frame {
+    egui::Frame::new()
+        .fill(card_fill(dark))
+        .stroke(Stroke::new(1.0, card_line(dark)))
+        .corner_radius(16)
+        .inner_margin(14)
+        .shadow(egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 70 } else { 10 }) })
+}
+
+/// A section heading: plain words in bold, as in the cards' design.
+fn section(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).strong().size(15.0).color(ui.visuals().strong_text_color()));
+}
+
 fn apply_style(ctx: &egui::Context, dark: bool) {
     let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     visuals.hyperlink_color = ACCENT;
-    let r = CornerRadius::same(6);
+    let r = CornerRadius::same(10);
     visuals.widgets.noninteractive.corner_radius = r;
     visuals.widgets.inactive.corner_radius = r;
     visuals.widgets.hovered.corner_radius = r;
     visuals.widgets.active.corner_radius = r;
     visuals.widgets.open.corner_radius = r;
-    visuals.window_corner_radius = CornerRadius::same(10);
-    visuals.menu_corner_radius = CornerRadius::same(8);
-    if dark {
-        visuals.panel_fill = Color32::from_rgb(17, 24, 39);
-        visuals.window_fill = Color32::from_rgb(24, 32, 48);
-        visuals.extreme_bg_color = Color32::from_rgb(11, 15, 25);
+    visuals.window_corner_radius = CornerRadius::same(16);
+    visuals.menu_corner_radius = CornerRadius::same(12);
+    // Buttons are outlined cards: the card's fill with a hairline border, a light grey on hover.
+    let (fill, hover, field) = if dark {
+        (card_fill(true), Color32::from_rgb(32, 38, 52), Color32::from_rgb(14, 18, 26))
     } else {
-        visuals.panel_fill = Color32::WHITE;
-        visuals.window_fill = Color32::WHITE;
-        visuals.extreme_bg_color = Color32::from_rgb(241, 245, 249);
-        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(241, 245, 249);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(241, 245, 249);
-    }
+        (Color32::WHITE, Color32::from_rgb(245, 246, 248), Color32::from_rgb(245, 246, 248))
+    };
+    visuals.panel_fill = card_fill(dark);
+    visuals.window_fill = card_fill(dark);
+    visuals.window_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.extreme_bg_color = field;
+    visuals.faint_bg_color = hover;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.widgets.inactive.weak_bg_fill = fill;
+    visuals.widgets.inactive.bg_fill = fill;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.widgets.hovered.weak_bg_fill = hover;
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.widgets.open.weak_bg_fill = hover;
+    visuals.widgets.active.weak_bg_fill = hover;
     ctx.set_visuals(visuals);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
@@ -2723,21 +2816,20 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
 
 /// A full-width, left-aligned list entry with a badge showing its diagram type, coloured by family.
 fn list_row(ui: &mut egui::Ui, selected: bool, family: &str, kind: &str, text: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
-    let bg = if selected {
-        ACCENT.gamma_multiply(0.18)
-    } else if resp.hovered() {
-        ui.visuals().widgets.hovered.weak_bg_fill
-    } else {
-        Color32::TRANSPARENT
-    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let dark = ui.visuals().dark_mode;
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(6), bg);
+    // The open diagram is a raised white row with a hairline border; others only tint on hover.
+    if selected {
+        p.rect(rect, CornerRadius::same(10), card_fill(dark), Stroke::new(1.0, card_line(dark)), egui::StrokeKind::Inside);
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(10), ui.visuals().widgets.hovered.weak_bg_fill);
+    }
     let badge = Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(18.0, 18.0));
     p.rect_filled(badge, CornerRadius::same(4), family_colour(family));
     paint_kind_glyph(p, badge, kind);
     let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
-    let galley = ui.painter().layout(text.to_string(), FontId::proportional(13.5), color, rect.width() - 34.0);
+    let galley = ui.painter().layout(text.to_string(), FontId::proportional(13.5), color, rect.width() - 56.0);
     let row = galley.rows.first().map(|r| r.text()).unwrap_or_default();
     let shown = if galley.rows.len() > 1 { format!("{}…", row.trim_end()) } else { text.to_string() };
     p.text(pos2(badge.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, shown, FontId::proportional(13.5), color);

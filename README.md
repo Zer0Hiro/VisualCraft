@@ -33,7 +33,7 @@ One small binary. No Java, no account, no internet needed.
 | 📦 **One small binary** | Nothing else to install: no Java, no runtime, no browser. |
 | 🔌 **Works offline** | No account, no sign-in, no cloud. Your diagrams are files on your computer. |
 | 🧩 **79 diagram types** | UML, SysML, BPMN, ERD, C4, ArchiMate, flowcharts, wireframes and more, in 8 families. |
-| 🔄 **Open formats** | Opens and saves `.vpp` projects, Mermaid, PlantUML, draw.io, UML XMI and Graphviz DOT. |
+| 🔄 **Open formats** | Opens and saves Mermaid, PlantUML, draw.io, UML XMI and Graphviz DOT, and works with `.vpp` projects as well. |
 | 🌗 **Light and dark** | Follows your system theme, or pick one. Interface size from 80 % to 200 %. |
 
 ## 🚀 Features
@@ -183,12 +183,12 @@ Each release has a `SHA256SUMS.txt` to check your download against.
 | Format | Extensions | Open | Save / export |
 | --- | --- | :---: | :---: |
 | VisualCraft project | `.vcraft` | ✅ | ✅ |
-| `.vpp` projects | `.vpp` | ✅ | ✅ all diagrams |
 | Mermaid | `.mmd`, `.mermaid` | ✅ | ✅ |
 | PlantUML | `.puml`, `.plantuml`, `.pu`, `.iuml` | ✅ | ✅ |
 | draw.io / diagrams.net | `.drawio`, `.xml` | ✅ | ✅ |
 | UML XMI | `.xmi`, `.uml`, `.xml` | ✅ | ✅ |
 | Graphviz DOT | `.dot`, `.gv` | ✅ | ✅ |
+| `.vpp` projects (also supported) | `.vpp` | ✅ | ✅ all diagrams |
 | PNG image | `.png` | | ✅ |
 | SVG image | `.svg` | | ✅ |
 

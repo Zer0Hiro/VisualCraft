@@ -140,6 +140,10 @@ pub struct App {
     auto_fit: Option<(u64, Vec2)>,
     context_hit: Hit,
     confirm: Pending,
+    /// A paste or duplicate of many shapes waiting to be acknowledged ("Paste" or "Duplicate", how
+    /// many), and whether the person asked not to be told again this session.
+    big_paste: Option<(&'static str, usize)>,
+    big_paste_quiet: bool,
     frames: u64,
     screenshot_path: Option<PathBuf>,
     capture: Option<(Capture, u32)>,
@@ -215,6 +219,8 @@ impl App {
             auto_fit: None,
             context_hit: Hit::None,
             confirm: Pending::None,
+            big_paste: None,
+            big_paste_quiet: false,
             frames: 0,
             screenshot_path,
             capture: None,
@@ -808,6 +814,10 @@ impl App {
     }
 
     fn paste(&mut self) {
+        self.paste_as("Paste");
+    }
+
+    fn paste_as(&mut self, verb: &'static str) {
         // The reference app shifts the n-th paste since a copy by 10 x n.
         let offset = PASTE_STEP;
         if self.clipboard.0.is_empty() || self.diagram().is_none() {
@@ -815,6 +825,9 @@ impl App {
         }
         self.checkpoint();
         let (nodes, edges) = self.clipboard.clone();
+        if nodes.len() > BIG_PASTE && !self.big_paste_quiet {
+            self.big_paste = Some((verb, nodes.len()));
+        }
         let mut map = HashMap::new();
         let mut new_nodes = vec![];
         for mut n in nodes {
@@ -844,7 +857,7 @@ impl App {
 
     fn duplicate(&mut self) {
         self.copy_selection();
-        self.paste();
+        self.paste_as("Duplicate");
     }
 
     fn reorder(&mut self, to_front: bool) {
@@ -1126,6 +1139,7 @@ impl App {
         self.settings_window(&ctx);
         self.rename_window(&ctx);
         self.confirm_window(&ctx);
+        self.big_paste_window(&ctx);
 
         if self.screenshot_path.is_some() {
             // Keep drawing even when the window isn't focused, so the picture always comes.
@@ -2842,6 +2856,23 @@ impl App {
         }
     }
 
+    /// The notice after pasting or duplicating more than BIG_PASTE shapes, with "Don't show again"
+    /// for the rest of the session.
+    fn big_paste_window(&mut self, ctx: &egui::Context) {
+        let Some((verb, count)) = self.big_paste else { return };
+        let mut done = false;
+        egui::Window::new(format!("{verb} Large Number of Shapes")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            ui.label(format!("You are going to {} {count} shapes which may take a long time.", verb.to_lowercase()));
+            ui.add_space(8.0);
+            check(ui, &mut self.big_paste_quiet, "Don't show again");
+            ui.add_space(4.0);
+            done = ui.add(primary_button(ui, "OK")).clicked();
+        });
+        if done {
+            self.big_paste = None;
+        }
+    }
+
     fn confirm_window(&mut self, ctx: &egui::Context) {
         if matches!(self.confirm, Pending::None) {
             return;
@@ -3442,6 +3473,8 @@ const GRID_SIZES: [f32; 5] = [5.0, 10.0, 20.0, 25.0, 50.0];
 const AUTOSAVE_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
 /// Autosave comes this long after the last change.
 const AUTOSAVE_IDLE_SECS: f64 = 10.0;
+/// Pasting or duplicating more shapes than this shows a notice first.
+const BIG_PASTE: usize = 1000;
 
 fn load_prefs() -> Prefs {
     config_dir()
@@ -3632,6 +3665,22 @@ mod tests {
         let before = app.diagram().unwrap().nodes.len();
         app.do_undo();
         assert_eq!(app.diagram().unwrap().nodes.len(), before - 1);
+    }
+
+    /// Pasting more than BIG_PASTE shapes shows a notice until "Don't show again" is ticked.
+    #[test]
+    fn big_paste_shows_a_notice() {
+        let mut app = App::new(None, None);
+        let node = app.diagram().unwrap().nodes[0].clone();
+        app.clipboard = (vec![node.clone(); BIG_PASTE], vec![]);
+        app.paste();
+        assert!(app.big_paste.is_none(), "exactly BIG_PASTE shapes need no notice");
+        app.clipboard = (vec![node; BIG_PASTE + 1], vec![]);
+        app.paste();
+        assert_eq!(app.big_paste, Some(("Paste", BIG_PASTE + 1)));
+        (app.big_paste, app.big_paste_quiet) = (None, true);
+        app.paste();
+        assert!(app.big_paste.is_none());
     }
 }
 

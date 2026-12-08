@@ -99,7 +99,6 @@ pub struct App {
     undo: Vec<Project>,
     redo: Vec<Project>,
     palette_query: String,
-    search_all: bool,
     new_diagram: Option<NewDiagram>,
     rename_diagram: Option<(usize, String)>,
     dark: bool,
@@ -150,7 +149,6 @@ impl App {
             undo: vec![],
             redo: vec![],
             palette_query: String::new(),
-            search_all: false,
             new_diagram: None,
             rename_diagram: None,
             dark: false,
@@ -1031,34 +1029,37 @@ impl App {
 
     /// Save, Export and the theme toggle. `reversed` for a right-to-left layout.
     fn save_group(&mut self, ui: &mut egui::Ui, reversed: bool) {
-        let mut order = [0, 1, 2];
+        let mut order = [0, 1];
         if reversed {
             order.reverse();
         }
         for i in order {
-            match i {
-                0 => {
-                    if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+S").clicked() {
-                        self.save(false, Pending::None);
-                    }
+            if i == 0 {
+                if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+S").clicked() {
+                    self.save(false, Pending::None);
                 }
-                1 => {
-                    ui.menu_button("Export", |ui| {
-                        if ui.button("Picture (PNG)…").clicked() {
-                            self.export_png();
-                            ui.close();
-                        }
-                        if ui.button("Drawing (SVG)…").clicked() {
-                            self.export_svg();
-                            ui.close();
-                        }
-                    });
-                }
-                _ => {
-                    if ui.button(if self.dark { "Light" } else { "Dark" }).on_hover_text("Switch colour theme").clicked() {
-                        self.dark = !self.dark;
-                    }
-                }
+            } else {
+                ui.menu_button("Export", |ui| self.export_menu(ui));
+            }
+        }
+    }
+
+    /// Every way out of VisualCraft in one place: pictures and other diagram formats.
+    fn export_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Picture (PNG)…").clicked() {
+            self.export_png();
+            ui.close();
+        }
+        if ui.button("Drawing (SVG)…").clicked() {
+            self.export_svg();
+            ui.close();
+        }
+        ui.separator();
+        for f in interop::Format::EXPORT {
+            let what = if matches!(f, interop::Format::DrawIo | interop::Format::Xmi) { "all diagrams" } else { "this diagram" };
+            if ui.button(format!("{} ({what})…", f.label())).clicked() {
+                self.export_as(f);
+                ui.close();
             }
         }
     }
@@ -1093,23 +1094,7 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.button("Export picture (PNG)…").clicked() {
-            self.export_png();
-            ui.close();
-        }
-        if ui.button("Export drawing (SVG)…").clicked() {
-            self.export_svg();
-            ui.close();
-        }
-        ui.menu_button("Export as", |ui| {
-            for f in interop::Format::EXPORT {
-                let what = if matches!(f, interop::Format::DrawIo | interop::Format::Xmi) { "all diagrams" } else { "this diagram" };
-                if ui.button(format!("{} ({what})…", f.label())).clicked() {
-                    self.export_as(f);
-                    ui.close();
-                }
-            }
-        });
+        ui.menu_button("Export", |ui| self.export_menu(ui));
         ui.separator();
         if ui.button("Quit").clicked() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1276,53 +1261,38 @@ impl App {
         ui.separator();
         ui.label(RichText::new("SHAPES").small().strong().weak());
         ui.add(egui::TextEdit::singleline(&mut self.palette_query).hint_text("Search shapes").desired_width(f32::INFINITY));
-        ui.checkbox(&mut self.search_all, "Search every diagram type");
         ui.add_space(4.0);
         let Some(kind) = self.diagram().map(|d| d.kind.clone()) else {
             ui.label(RichText::new("Create a diagram to start drawing").weak());
             return;
         };
         let q = self.palette_query.to_lowercase();
-        let mut list: Vec<String> = if self.search_all && !q.is_empty() {
-            let mut all: Vec<String> = self.cat.diagrams.iter().flat_map(|d| d.elements.iter().cloned()).collect();
-            all.sort();
-            all.dedup();
-            all
-        } else {
-            self.cat.diagram(&kind).map(|d| d.elements.clone()).unwrap_or_default()
-        };
-        list.retain(|e| q.is_empty() || self.cat.spec(e).label.to_lowercase().contains(&q) || e.to_lowercase().contains(&q));
+        let matches = |cat: &Catalog, e: &String| q.is_empty() || cat.spec(e).label.to_lowercase().contains(&q) || e.to_lowercase().contains(&q);
+        let own: Vec<String> = self.cat.diagram(&kind).map(|d| d.elements.clone()).unwrap_or_default();
+        let mine: Vec<String> = own.iter().filter(|e| matches(&self.cat, e)).cloned().collect();
+        // A search also finds shapes from every other diagram type, listed after this one's.
+        let mut others: Vec<String> = vec![];
+        if !q.is_empty() {
+            others = self.cat.diagrams.iter().flat_map(|d| d.elements.iter()).filter(|e| !own.contains(e) && matches(&self.cat, e)).cloned().collect();
+            others.sort();
+            others.dedup();
+        }
         let pal = self.palette();
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt("palette").show(ui, |ui| {
-            let (nodes, edges): (Vec<&String>, Vec<&String>) = list.iter().partition(|e| !self.cat.spec(e).is_edge());
-            for (title, group) in [("Shapes", nodes), ("Connectors", edges)] {
+            let (nodes, edges): (Vec<String>, Vec<String>) = mine.iter().cloned().partition(|e| !self.cat.spec(e).is_edge());
+            for (title, group) in [("Shapes", nodes), ("Connectors", edges), ("Other diagram types", others.clone())] {
                 if group.is_empty() {
                     continue;
                 }
                 ui.label(RichText::new(title).small().weak());
-                for e in group {
-                    let spec = self.cat.spec(e);
-                    let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-                    let bg = if active {
-                        ACCENT.gamma_multiply(0.25)
-                    } else if resp.hovered() {
-                        ui.visuals().widgets.hovered.weak_bg_fill
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
-                    let icon = Rect::from_min_size(rect.min + vec2(6.0, 4.0), vec2(34.0, 22.0));
-                    paint_icon(ui.painter(), &spec, icon, &pal);
-                    ui.painter().text(pos2(icon.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, &spec.label, FontId::proportional(13.5), ui.visuals().text_color());
-                    if resp.on_hover_text(format!("{}\n({})", spec.label, spec.id)).clicked() {
-                        pick = Some(e.clone());
-                    }
+                ui.add_space(2.0);
+                if let Some(e) = self.palette_tiles(ui, &group, &pal) {
+                    pick = Some(e);
                 }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
             }
-            if list.is_empty() {
+            if mine.is_empty() && others.is_empty() {
                 ui.label(RichText::new("No shapes match").weak());
             }
         });
@@ -1337,6 +1307,44 @@ impl App {
                 Tool::Place(e)
             };
         }
+    }
+
+    /// Shapes as a grid of small tiles: a preview with its name underneath. Returns a click.
+    fn palette_tiles(&self, ui: &mut egui::Ui, elems: &[String], pal: &Palette) -> Option<String> {
+        const TILE: Vec2 = vec2(68.0, 60.0);
+        let per_row = ((ui.available_width() + 4.0) / (TILE.x + 4.0)).floor().max(1.0) as usize;
+        let tile_w = (ui.available_width() - 4.0 * (per_row as f32 - 1.0)) / per_row as f32;
+        let mut pick = None;
+        for row in elems.chunks(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for e in row {
+                    let spec = self.cat.spec(e);
+                    let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE.y), Sense::click());
+                    let v = ui.visuals();
+                    let (bg, border) = if active {
+                        (ACCENT.gamma_multiply(0.16), ACCENT)
+                    } else if resp.hovered() {
+                        (v.widgets.hovered.weak_bg_fill, v.widgets.hovered.bg_stroke.color)
+                    } else {
+                        (Color32::TRANSPARENT, Color32::TRANSPARENT)
+                    };
+                    ui.painter().rect(rect, CornerRadius::same(8), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+                    let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 21.0), vec2((tile_w - 20.0).min(40.0), 24.0));
+                    paint_icon(ui.painter(), &spec, icon, pal);
+                    let label = ui.painter().layout(spec.label.clone(), FontId::proportional(10.5), v.text_color(), rect.width() - 6.0);
+                    let first = label.rows.first().map(|r| r.text()).unwrap_or_default();
+                    let shown = if label.rows.len() > 1 { format!("{}…", first.trim_end()) } else { spec.label.clone() };
+                    ui.painter().text(pos2(rect.center().x, rect.bottom() - 11.0), Align2::CENTER_CENTER, shown, FontId::proportional(10.5), v.text_color());
+                    if resp.on_hover_text(&spec.label).clicked() {
+                        pick = Some(e.clone());
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+        pick
     }
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
@@ -2174,61 +2182,74 @@ impl App {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(760.0)
+            .default_width(620.0)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut nd.query).hint_text("Search all diagram types").desired_width(280.0));
-                    ui.label(RichText::new(format!("{} diagram types", self.cat.diagrams.len())).weak());
+                let search = ui.add(egui::TextEdit::singleline(&mut nd.query).hint_text(format!("Search {} diagram types", self.cat.diagrams.len())).desired_width(f32::INFINITY).margin(vec2(10.0, 7.0)));
+                if ui.memory(|m| m.focused().is_none()) {
+                    search.request_focus();
+                }
+                ui.add_space(6.0);
+                // Families as chips; a search looks through all of them.
+                ui.horizontal_wrapped(|ui| {
+                    for f in &self.cat.families {
+                        let on = nd.query.is_empty() && &nd.family == f;
+                        if ui.add(egui::Button::selectable(on, RichText::new(f).color(if on { Color32::WHITE } else { ui.visuals().text_color() })).corner_radius(CornerRadius::same(12))).clicked() {
+                            nd.family = f.clone();
+                            nd.query.clear();
+                        }
+                    }
                 });
                 ui.add_space(6.0);
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(190.0);
-                        for f in &self.cat.families {
-                            if list_row(ui, nd.query.is_empty() && &nd.family == f, f, f).clicked() {
-                                nd.family = f.clone();
-                                nd.query.clear();
-                            }
+                let q = nd.query.to_lowercase();
+                let list: Vec<&crate::catalog::DiagramType> = self
+                    .cat
+                    .diagrams
+                    .iter()
+                    .filter(|d| if q.is_empty() { d.family == nd.family } else { d.name.to_lowercase().contains(&q) || d.family.to_lowercase().contains(&q) })
+                    .collect();
+                let pal = self.palette();
+                egui::ScrollArea::vertical().max_height(400.0).min_scrolled_height(400.0).show(ui, |ui| {
+                    for d in &list {
+                        let selected = nd.chosen.as_deref() == Some(d.name.as_str());
+                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+                        let v = ui.visuals();
+                        let bg = if selected { ACCENT.gamma_multiply(0.14) } else if r.hovered() { v.widgets.hovered.weak_bg_fill } else { Color32::TRANSPARENT };
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+                        // Preview: the diagram type's first shape, on a soft tile.
+                        let tile = Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(48.0, 40.0));
+                        ui.painter().rect_filled(tile, CornerRadius::same(8), family_colour(&d.family).gamma_multiply(0.15));
+                        if let Some(first) = d.elements.iter().find(|e| !self.cat.spec(e).is_edge()) {
+                            paint_icon(ui.painter(), &self.cat.spec(first), tile.shrink2(vec2(8.0, 9.0)), &pal);
                         }
-                    });
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(380.0).min_scrolled_height(380.0).show(ui, |ui| {
-                        let q = nd.query.to_lowercase();
-                        let list: Vec<_> = self
-                            .cat
-                            .diagrams
-                            .iter()
-                            .filter(|d| if q.is_empty() { d.family == nd.family } else { d.name.to_lowercase().contains(&q) || d.family.to_lowercase().contains(&q) })
-                            .collect();
-                        egui::Grid::new("types").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-                            for (i, d) in list.iter().enumerate() {
-                                let selected = nd.chosen.as_deref() == Some(d.name.as_str());
-                                let n_shapes = d.elements.iter().filter(|e| !self.cat.spec(e).is_edge()).count();
-                                let n_conn = d.elements.len() - n_shapes;
-                                let text = RichText::new(format!("{}\n{n_shapes} shapes · {n_conn} connectors", d.name));
-                                let r = ui.add(egui::Button::selectable(selected, text).min_size(vec2(250.0, 48.0)));
-                                if r.clicked() {
-                                    nd.chosen = Some(d.name.clone());
-                                }
-                                if r.double_clicked() {
-                                    create = Some(d.name.clone());
-                                }
-                                if i % 2 == 1 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                        if list.is_empty() {
-                            ui.label(RichText::new("No diagram type matches").weak());
+                        let x = tile.right() + 12.0;
+                        ui.painter().text(pos2(x, rect.top() + 18.0), Align2::LEFT_CENTER, &d.name, FontId::proportional(14.5), v.strong_text_color());
+                        // What it's for, told by what it holds.
+                        let shapes: Vec<String> = d.elements.iter().map(|e| self.cat.spec(e)).filter(|s| !s.is_edge()).take(4).map(|s| s.label.clone()).collect();
+                        let summary = format!("{} · {}", d.family, shapes.join(", "));
+                        let galley = ui.painter().layout(summary.clone(), FontId::proportional(12.0), v.weak_text_color(), rect.right() - x - 8.0);
+                        let line = galley.rows.first().map(|r| r.text()).unwrap_or_default();
+                        let shown = if galley.rows.len() > 1 { format!("{}…", line.trim_end()) } else { summary };
+                        ui.painter().text(pos2(x, rect.top() + 37.0), Align2::LEFT_CENTER, shown, FontId::proportional(12.0), v.weak_text_color());
+                        if r.clicked() {
+                            nd.chosen = Some(d.name.clone());
                         }
-                    });
+                        if r.double_clicked() {
+                            create = Some(d.name.clone());
+                        }
+                    }
+                    if list.is_empty() {
+                        ui.label(RichText::new("No diagram type matches").weak());
+                    }
                 });
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    create = nd.chosen.clone().or_else(|| (list.len() == 1).then(|| list[0].name.clone()));
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label("Name");
                     let hint = nd.chosen.clone().unwrap_or_else(|| "Diagram name".into());
-                    ui.add(egui::TextEdit::singleline(&mut nd.name).hint_text(hint).desired_width(280.0));
+                    ui.add(egui::TextEdit::singleline(&mut nd.name).hint_text(hint).desired_width(300.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let ok = ui.add_enabled(nd.chosen.is_some(), egui::Button::new(RichText::new("Create").color(Color32::WHITE)).fill(ACCENT));
                         if ok.clicked() {

@@ -161,6 +161,30 @@ pub struct DiagramType {
     pub elements: Vec<String>,
 }
 
+/// Extra words the new-diagram search also finds a type by, from the original's table in
+/// `v.crr.an.f()` (vpplatform.jar), for the types VisualCraft has.
+pub fn search_words(diagram: &str) -> &'static [&'static str] {
+    const SYSML: &[&str] = &["sysml"];
+    const SOAML: &[&str] = &["soa", "soaml"];
+    match diagram {
+        "Entity Relationship Diagram" => &["erd"],
+        "Data Flow Diagram" => &["dfd"],
+        "BPMN Business Process" | "BPMN Conversation" => &["bpd"],
+        "Block Definition Diagram" | "Internal Block Diagram" | "Parametric Diagram" | "Requirement Diagram" => SYSML,
+        "Sequence Diagram" => &["sd"],
+        "State Machine Diagram" => &["stm"],
+        "Activity Diagram" => &["act"],
+        "Wireframe: iPhone" | "Wireframe: iPad" => &["ios"],
+        "Business Motivation Model" => &["bmm"],
+        "Process Map Diagram" => &["process map"],
+        "Breakdown Structure" => &["breakdown"],
+        "PERT Chart" => &["pertchart"],
+        "Wireflow Diagram" => &["prototype"],
+        d if d.starts_with("SoaML ") => SOAML,
+        _ => &[],
+    }
+}
+
 pub struct Catalog {
     pub families: Vec<String>,
     pub diagrams: Vec<DiagramType>,
@@ -208,6 +232,12 @@ impl Catalog {
             diagrams,
             elements,
         }
+    }
+
+    /// Whether a diagram type matches a search: its name, family or extra search words
+    /// (`query` already lower-case).
+    pub fn type_matches(d: &DiagramType, query: &str) -> bool {
+        d.name.to_lowercase().contains(query) || d.family.to_lowercase().contains(query) || search_words(&d.name).iter().any(|w| w.contains(query))
     }
 
     pub fn diagram(&self, name: &str) -> Option<&DiagramType> {
@@ -1207,5 +1237,14 @@ mod tests {
         assert_eq!(c.spec("UseCase").shape(), Shape::Ellipse);
         assert_eq!(label_for("ArchiMateNEXTBusinessActor"), "Actor");
         assert_eq!(label_for("UseCase"), "Use Case");
+        // Search words from the original's new-diagram dialog.
+        let found = |q: &str| c.diagrams.iter().filter(|d| Catalog::type_matches(d, q)).map(|d| d.name.as_str()).collect::<Vec<_>>();
+        assert!(found("erd").contains(&"Entity Relationship Diagram"));
+        assert!(found("stm").contains(&"State Machine Diagram"));
+        assert_eq!(found("sysml").len(), 7);
+        // Every search word belongs to a type the catalog has.
+        let words = ["Entity Relationship Diagram", "Data Flow Diagram", "BPMN Business Process", "BPMN Conversation", "Block Definition Diagram", "Internal Block Diagram", "Parametric Diagram", "Requirement Diagram", "Sequence Diagram", "State Machine Diagram", "Activity Diagram", "Wireframe: iPhone", "Wireframe: iPad", "Business Motivation Model", "Process Map Diagram", "Breakdown Structure", "PERT Chart", "Wireflow Diagram"];
+        assert!(words.iter().all(|w| c.diagram(w).is_some()), "renamed diagram type");
     }
 }
+

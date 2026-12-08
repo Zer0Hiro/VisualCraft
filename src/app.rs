@@ -2206,7 +2206,7 @@ impl App {
                     .cat
                     .diagrams
                     .iter()
-                    .filter(|d| if q.is_empty() { d.family == nd.family } else { d.name.to_lowercase().contains(&q) || d.family.to_lowercase().contains(&q) })
+                    .filter(|d| if q.is_empty() { d.family == nd.family } else { Catalog::type_matches(d, &q) })
                     .collect();
                 let pal = self.palette();
                 egui::ScrollArea::vertical().max_height(400.0).min_scrolled_height(400.0).show(ui, |ui| {

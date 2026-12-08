@@ -89,6 +89,43 @@ VisualCraft lists them in this order under Details (`model::USE_CASE_DETAILS`), 
 case's own ID (`USER_ID` column) and primary actors (`primaryActors` field). Choices are drop-down
 lists, and a value another tool wrote that isn't on the list is still kept and shown.
 
+## New diagram window (decompiled)
+
+From vpplatform.jar:
+
+- `v.crr.q` is the original's New Diagram dialog. Its cards are `selectDiagramType`, then
+  `diagramTemplate`, then `diagramDetails` (Diagram Name, Location, Description). VisualCraft keeps
+  choosing the type and naming it in one window, and has no web templates.
+- `v.crr.an.f()` builds a table from each diagram type id to extra search words, and a search also
+  matches these. VisualCraft uses them for the types it has (`catalog::search_words`, checked by
+  `catalog::tests::known_kinds`):
+
+| Original type id | VisualCraft type | Search words |
+|---|---|---|
+| ERDiagram | Entity Relationship Diagram | erd |
+| DataFlowDiagram | Data Flow Diagram | dfd |
+| BusinessProcessDiagram, ConversationDiagram | BPMN Business Process, BPMN Conversation | bpd (one shared list) |
+| BlockDefinitionDiagram, InternalBlockDiagram, ParametricDiagram, RequirementDiagram | same names | sysml (one shared list) |
+| InteractionDiagram | Sequence Diagram | sd |
+| StateDiagram | State Machine Diagram | stm |
+| ActivityDiagram | Activity Diagram | act |
+| WFIPhoneDiagram, WFIPadDiagram | Wireframe: iPhone, Wireframe: iPad | ios |
+| SoaML (5 types) | SoaML ... | soa, soaml |
+| BusinessMotivationModelDiagram | Business Motivation Model | bmm |
+| PMProcessMap | Process Map Diagram | process map |
+| BreakdownStructure | Breakdown Structure | breakdown |
+| PERTChart | PERT Chart | pertchart |
+| WireflowDiagram | Wireflow Diagram | prototype |
+
+  The table's other entries (customer journey map, root cause analysis, quality control canvas,
+  fishbone, maturity analysis, JIT process, chart diagram) are for types VisualCraft doesn't have.
+  How a word is compared isn't settled from the code (it sits behind `v.crr.q.c(String)`), so
+  VisualCraft counting a word as matching when it contains the search text is *estimated*.
+- `v.crr.p.a(KeyEvent)` is type-to-jump in the original's lists. Letters typed within 1000 ms
+  (`new Timer(1000)`, not repeating) are joined, lower-cased, and the next item whose name starts
+  with them is chosen. Typing the same single letter again moves to the next match. VisualCraft
+  focuses a search box instead, which filters the same list as you type, so this isn't copied.
+
 ## Project file rules (.vpp, opened read-only)
 
 - The file is a SQLite database. Diagrams are rows of `DIAGRAM`, shapes and connectors rows of

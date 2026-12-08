@@ -346,6 +346,35 @@
       "value": "Preconditions|Post-conditions|Assumptions",
       "unit": "type 4",
       "source": "v.cjz.daf.a(v.cjz.cse, v.cjz.cdb) in lib01.jar (use case template; javap bytecode 76-639); cvb.b(4); confirmed type=4 in BaggageSchemas.vpp"
+    },
+    {
+      "name": "new_diagram_steps",
+      "group": "new diagram",
+      "value": "selectDiagramType|diagramTemplate|diagramDetails",
+      "unit": "steps",
+      "source": "v.crr.q.<init> and v.crr.x.k() in vpplatform.jar (card names); VisualCraft keeps type and name in one step"
+    },
+    {
+      "name": "new_diagram_search_words",
+      "group": "new diagram",
+      "value": "erd|dfd|bpd|sysml|sd|stm|act|ios|soa|soaml|bmm|process map|breakdown|pertchart|prototype",
+      "unit": "words",
+      "source": "v.crr.an.f() in vpplatform.jar (static Map of type id to String[]); applied by catalog::search_words"
+    },
+    {
+      "name": "search_word_matching",
+      "group": "new diagram",
+      "value": "word contains the search text",
+      "unit": "rule",
+      "estimated": true,
+      "source": "the comparison sits behind v.crr.q.c(String) and wasn't settled from the bytecode"
+    },
+    {
+      "name": "type_ahead_timeout",
+      "group": "new diagram",
+      "value": 1000,
+      "unit": "ms",
+      "source": "v.crr.p.a(KeyEvent) in vpplatform.jar: new javax.swing.Timer(1000, this), setRepeats(false); not copied (VisualCraft filters with a search box)"
     }
   ]
 }

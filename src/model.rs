@@ -40,6 +40,32 @@ pub struct Node {
     /// Custom fill as RGBA; None uses the element's default colour.
     #[serde(default)]
     pub fill: Option<[u8; 4]>,
+    /// Extra named details, in order (a use case's ID, level, status, preconditions...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<(String, String)>,
+}
+
+/// The details a use case carries in the original, in its order. "ID" is the short user id.
+pub const USE_CASE_DETAILS: &[&str] = &[
+    "ID", "Primary actors", "Level", "Complexity", "Use Case Status", "Implementation Status",
+    "Preconditions", "Post-conditions", "Author", "Assumptions",
+];
+
+impl Node {
+    pub fn prop(&self, key: &str) -> &str {
+        self.props.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).unwrap_or("")
+    }
+    /// Set a detail, adding it at the end when new; an empty value removes it.
+    pub fn set_prop(&mut self, key: &str, value: String) {
+        match self.props.iter().position(|(k, _)| k == key) {
+            Some(i) if value.is_empty() => {
+                self.props.remove(i);
+            }
+            Some(i) => self.props[i].1 = value,
+            None if !value.is_empty() => self.props.push((key.to_string(), value)),
+            None => {}
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -145,7 +171,7 @@ mod tests {
     fn remove_drops_dangling_edges() {
         let mut d = Diagram { id: 1, name: "d".into(), kind: "Class Diagram".into(), nodes: vec![], edges: vec![] };
         for id in [2, 3] {
-            d.nodes.push(Node { id, elem: "Class".into(), name: "A".into(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, 10.0, 10.0], fill: None });
+            d.nodes.push(Node { id, elem: "Class".into(), name: "A".into(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, 10.0, 10.0], fill: None, props: vec![] });
         }
         d.edges.push(Edge { id: 4, elem: "Association".into(), from: 2, to: 3, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new() });
         d.remove(&[2]);

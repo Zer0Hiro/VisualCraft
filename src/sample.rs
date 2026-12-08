@@ -27,6 +27,7 @@ impl<'a> Builder<'a> {
             doc: String::new(),
             rect: [x, y, w, h],
             fill: None,
+            props: vec![],
         });
         id
     }

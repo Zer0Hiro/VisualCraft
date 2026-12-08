@@ -70,6 +70,22 @@ enum Pending {
     Quit,
 }
 
+/// What to do with the file the person picks in a file window.
+enum Picked {
+    Open,
+    /// Save the project there, then carry on with the action that asked for it.
+    Save(Pending),
+    /// Write this text (SVG drawing or another diagram format) there.
+    Write(String),
+    Png,
+}
+
+/// A file window running on its own thread, so the app keeps drawing while it is open.
+struct FileWindow {
+    purpose: Picked,
+    answer: std::sync::mpsc::Receiver<Option<PathBuf>>,
+}
+
 pub struct App {
     cat: Catalog,
     project: Project,
@@ -107,6 +123,13 @@ pub struct App {
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
     hide_selection: bool,
     style_applied: Option<bool>,
+    file_window: Option<FileWindow>,
+    /// Set when the window should close at the next frame (after a save on quit).
+    close_now: bool,
+    /// Two-finger scrolling zooms instead of panning (touchpads without pinch support).
+    scroll_zooms: bool,
+    /// Name typed for a new shape detail in the properties panel.
+    new_detail: String,
 }
 
 impl App {
@@ -149,6 +172,10 @@ impl App {
             captured: Arc::new(Mutex::new(None)),
             hide_selection: false,
             style_applied: None,
+            file_window: None,
+            close_now: false,
+            scroll_zooms: false,
+            new_detail: String::new(),
         };
         if let Some(p) = open {
             app.run_pending(Pending::Open(Some(p)));
@@ -265,34 +292,83 @@ impl App {
                 self.replace_project(p, None);
                 self.status = "New project".into();
             }
-            Pending::Open(path) => {
-                let path = path.or_else(|| {
+            Pending::Open(None) => {
+                self.ask_file(Picked::Open, || {
                     let mut dialog = rfd::FileDialog::new().add_filter("Diagrams", &interop::Format::all_open_extensions());
                     for f in [interop::Format::VisualCraft, interop::Format::Vpp, interop::Format::Mermaid, interop::Format::PlantUml, interop::Format::DrawIo, interop::Format::Xmi, interop::Format::Dot] {
                         dialog = dialog.add_filter(f.label(), f.extensions());
                     }
                     dialog.add_filter("All files", &["*"]).pick_file()
                 });
-                if let Some(path) = path {
-                    match interop::import(&path, &self.cat) {
-                        Ok(p) => {
-                            // Other formats open as a new, unsaved project so the original file is never overwritten.
-                            let native = path.extension().is_some_and(|e| e == FILE_EXTENSION);
-                            let shapes: usize = p.diagrams.iter().map(|d| d.nodes.len()).sum();
-                            let diagrams = p.diagrams.len();
-                            self.replace_project(p, native.then(|| path.clone()));
-                            if native {
-                                self.push_recent(path.clone());
-                                self.status = format!("Opened {}", path.display());
-                            } else {
-                                // Nothing is saved as a VisualCraft project yet, so closing asks first.
-                                self.saved = Project { name: String::new(), diagrams: vec![], next_id: 0 };
-                                self.status = format!("Imported {diagrams} diagram(s) with {shapes} shapes from {} — Save to keep it as a VisualCraft project", path.display());
-                            }
-                        }
-                        Err(e) => self.status = format!("Couldn't open {}: {e}", path.display()),
-                    }
+            }
+            Pending::Open(Some(path)) => self.open_path(path),
+        }
+    }
+
+    fn open_path(&mut self, path: PathBuf) {
+        match interop::import(&path, &self.cat) {
+            Ok(p) => {
+                // Other formats open as a new, unsaved project so the original file is never overwritten.
+                let native = path.extension().is_some_and(|e| e == FILE_EXTENSION);
+                let shapes: usize = p.diagrams.iter().map(|d| d.nodes.len()).sum();
+                let diagrams = p.diagrams.len();
+                self.replace_project(p, native.then(|| path.clone()));
+                if native {
+                    self.push_recent(path.clone());
+                    self.status = format!("Opened {}", path.display());
+                } else {
+                    // Nothing is saved as a VisualCraft project yet, so closing asks first.
+                    self.saved = Project { name: String::new(), diagrams: vec![], next_id: 0 };
+                    self.status = format!("Imported {diagrams} diagram(s) with {shapes} shapes from {} — Save to keep it as a VisualCraft project", path.display());
                 }
+            }
+            Err(e) => self.status = format!("Couldn't open {}: {e}", path.display()),
+        }
+    }
+
+    /// Show a file window on its own thread; the answer is handled in `poll_file_window`.
+    fn ask_file(&mut self, purpose: Picked, show: impl FnOnce() -> Option<PathBuf> + Send + 'static) {
+        if self.file_window.is_some() {
+            self.status = "A file window is already open".into();
+            return;
+        }
+        let (tx, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(show());
+        });
+        self.file_window = Some(FileWindow { purpose, answer });
+    }
+
+    fn poll_file_window(&mut self, ctx: &egui::Context) {
+        let Some(w) = &self.file_window else { return };
+        let path = match w.answer.try_recv() {
+            Ok(p) => p,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let Some(w) = self.file_window.take() else { return };
+        let Some(path) = path else { return };
+        match w.purpose {
+            Picked::Open => self.open_path(path),
+            Picked::Save(then) => {
+                let path = if path.extension().is_none() { path.with_extension(FILE_EXTENSION) } else { path };
+                if self.write_project(path) {
+                    self.after_save(then);
+                }
+            }
+            Picked::Write(text) => {
+                self.status = match std::fs::write(&path, text) {
+                    Ok(()) => format!("Exported {}", path.display()),
+                    Err(e) => format!("Couldn't export: {e}"),
+                }
+            }
+            Picked::Png => {
+                self.fit_view();
+                self.hide_selection = true;
+                self.capture = Some((Capture::Canvas(path), 3));
             }
         }
     }
@@ -309,16 +385,22 @@ impl App {
         self.editing = None;
     }
 
-    fn save(&mut self, save_as: bool) -> bool {
-        let path = match (&self.path, save_as) {
-            (Some(p), false) => Some(p.clone()),
-            _ => rfd::FileDialog::new()
-                .add_filter("VisualCraft project", &[FILE_EXTENSION])
-                .set_file_name(format!("{}.{FILE_EXTENSION}", sanitize(&self.project.name)))
-                .save_file()
-                .map(|p| if p.extension().is_none() { p.with_extension(FILE_EXTENSION) } else { p }),
-        };
-        let Some(path) = path else { return false };
+    /// Save, asking where when there's no file yet (or for Save as), then carry on with `then`.
+    fn save(&mut self, save_as: bool, then: Pending) {
+        match (&self.path, save_as) {
+            (Some(p), false) => {
+                if self.write_project(p.clone()) {
+                    self.after_save(then);
+                }
+            }
+            _ => {
+                let name = format!("{}.{FILE_EXTENSION}", sanitize(&self.project.name));
+                self.ask_file(Picked::Save(then), move || rfd::FileDialog::new().add_filter("VisualCraft project", &[FILE_EXTENSION]).set_file_name(name).save_file());
+            }
+        }
+    }
+
+    fn write_project(&mut self, path: PathBuf) -> bool {
         match self.project.save(&path) {
             Ok(()) => {
                 self.saved = self.project.clone();
@@ -331,6 +413,14 @@ impl App {
                 self.status = format!("Couldn't save: {e}");
                 false
             }
+        }
+    }
+
+    fn after_save(&mut self, then: Pending) {
+        if matches!(then, Pending::Quit) {
+            self.close_now = true;
+        } else {
+            self.run_pending(then);
         }
     }
 
@@ -350,12 +440,7 @@ impl App {
         let items = render::diagram_items(d, &self.cat, &Palette::light());
         let svg = render::to_svg(&items, bounds, Color32::WHITE);
         let name = sanitize(&d.name);
-        if let Some(path) = rfd::FileDialog::new().add_filter("SVG image", &["svg"]).set_file_name(format!("{name}.svg")).save_file() {
-            match std::fs::write(&path, svg) {
-                Ok(()) => self.status = format!("Exported {}", path.display()),
-                Err(e) => self.status = format!("Couldn't export: {e}"),
-            }
-        }
+        self.ask_file(Picked::Write(svg), move || rfd::FileDialog::new().add_filter("SVG image", &["svg"]).set_file_name(format!("{name}.svg")).save_file());
     }
 
     /// Write the current diagram (or, for draw.io and XMI, every diagram) in another format.
@@ -376,12 +461,8 @@ impl App {
                 return;
             }
         };
-        if let Some(path) = rfd::FileDialog::new().add_filter(format.label(), format.extensions()).set_file_name(format!("{name}.{ext}")).save_file() {
-            match std::fs::write(&path, text) {
-                Ok(()) => self.status = format!("Exported {}", path.display()),
-                Err(e) => self.status = format!("Couldn't export: {e}"),
-            }
-        }
+        let (label, exts) = (format.label(), format.extensions());
+        self.ask_file(Picked::Write(text), move || rfd::FileDialog::new().add_filter(label, exts).set_file_name(format!("{name}.{ext}")).save_file());
     }
 
     fn export_png(&mut self) {
@@ -391,11 +472,7 @@ impl App {
             return;
         }
         let name = sanitize(&d.name);
-        if let Some(path) = rfd::FileDialog::new().add_filter("PNG image", &["png"]).set_file_name(format!("{name}.png")).save_file() {
-            self.fit_view();
-            self.hide_selection = true;
-            self.capture = Some((Capture::Canvas(path), 3));
-        }
+        self.ask_file(Picked::Png, move || rfd::FileDialog::new().add_filter("PNG image", &["png"]).set_file_name(format!("{name}.png")).save_file());
     }
 
     // ----- editing actions ------------------------------------------------
@@ -422,6 +499,7 @@ impl App {
             doc: String::new(),
             rect: [x, y, spec.size.x, spec.size.y],
             fill: None,
+            props: vec![],
         };
         if spec.shape() == Shape::Classifier {
             // The original starts small and fits the shape to its text; do the same.
@@ -586,7 +664,7 @@ impl App {
             return;
         }
         let origin = d.bounds().map(|b| b.min).unwrap_or(pos2(40.0, 40.0));
-        let placed = layout::layered(d, &self.cat, &movable, origin, GRID);
+        let placed = layout::layered(d, &self.cat, &movable, origin, GRID, false);
         self.checkpoint();
         if let Some(d) = self.diagram_mut() {
             for (id, x, y) in placed {
@@ -702,6 +780,10 @@ impl eframe::App for App {
         self.handle_close(&ctx);
         self.handle_shortcuts(&ctx);
         self.handle_capture(&ctx);
+        self.poll_file_window(&ctx);
+        if std::mem::take(&mut self.close_now) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
 
         let title = format!("{}{} — VisualCraft", if self.dirty() { "● " } else { "" }, self.project.name);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -785,10 +867,10 @@ impl App {
         let cmd = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
         let cmd_shift = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, k));
         if cmd_shift(Key::S) {
-            self.save(true);
+            self.save(true, Pending::None);
         }
         if cmd(Key::S) {
-            self.save(false);
+            self.save(false, Pending::None);
         }
         if cmd(Key::O) {
             self.request(Pending::Open(None));
@@ -925,6 +1007,7 @@ impl App {
                 ui.checkbox(&mut self.show_grid, "Show grid");
                 ui.checkbox(&mut self.snap, "Snap to grid");
                 ui.checkbox(&mut self.show_props, "Always show properties");
+                ui.checkbox(&mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
                 ui.checkbox(&mut self.dark, "Dark mode");
             });
             ui.menu_button("Arrange", |ui| self.arrange_menu(ui));
@@ -956,7 +1039,7 @@ impl App {
             match i {
                 0 => {
                     if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+S").clicked() {
-                        self.save(false);
+                        self.save(false, Pending::None);
                     }
                 }
                 1 => {
@@ -1002,11 +1085,11 @@ impl App {
         });
         ui.separator();
         if ui.add(egui::Button::new("Save").shortcut_text("Ctrl+S")).clicked() {
-            self.save(false);
+            self.save(false, Pending::None);
             ui.close();
         }
         if ui.add(egui::Button::new("Save as…").shortcut_text("Ctrl+Shift+S")).clicked() {
-            self.save(true);
+            self.save(true, Pending::None);
             ui.close();
         }
         ui.separator();
@@ -1372,6 +1455,67 @@ impl App {
         }
     }
 
+    /// Hovering a shape that has details or a description shows them by the pointer.
+    fn details_tooltip(&self, resp: &egui::Response) {
+        if !matches!(self.drag, Drag::None) || self.editing.is_some() {
+            return;
+        }
+        let Some(p) = resp.hover_pos() else { return };
+        let Hit::Node(id) = self.hit(self.view().to_diagram(p)) else { return };
+        let Some(n) = self.diagram().and_then(|d| d.node(id)) else { return };
+        let filled: Vec<&(String, String)> = n.props.iter().filter(|(_, v)| !v.trim().is_empty()).collect();
+        if filled.is_empty() && n.doc.trim().is_empty() {
+            return;
+        }
+        resp.clone().on_hover_ui_at_pointer(|ui| {
+            ui.label(RichText::new(&n.name).strong());
+            if !n.doc.trim().is_empty() {
+                ui.label(&n.doc);
+            }
+            egui::Grid::new("detail_tip").num_columns(2).show(ui, |ui| {
+                for (k, v) in filled {
+                    ui.label(RichText::new(k).weak());
+                    ui.label(v);
+                    ui.end_row();
+                }
+            });
+        });
+    }
+
+    /// Named details: a use case always offers the original's set (ID, level, status,
+    /// preconditions...); any shape shows the details it was opened with and can get more.
+    fn node_details(&mut self, ui: &mut egui::Ui, node: &Node) {
+        let id = node.id;
+        let mut keys: Vec<String> = if node.elem == "UseCase" { model::USE_CASE_DETAILS.iter().map(|k| k.to_string()).collect() } else { vec![] };
+        for (k, _) in &node.props {
+            if !keys.contains(k) {
+                keys.push(k.clone());
+            }
+        }
+        egui::CollapsingHeader::new(RichText::new("Details").strong()).id_salt(("details", id)).default_open(true).show(ui, |ui| {
+            for key in &keys {
+                ui.label(RichText::new(key).small().weak());
+                let mut v = node.prop(key).to_string();
+                let long = matches!(key.as_str(), "Preconditions" | "Post-conditions" | "Assumptions") || v.contains('\n');
+                let edit = if long { egui::TextEdit::multiline(&mut v).desired_rows(2) } else { egui::TextEdit::singleline(&mut v) };
+                let r = ui.add(edit.desired_width(f32::INFINITY).id_salt(("detail", id, key.as_str())));
+                let k = key.clone();
+                self.text_changed(r, |app| app.update_node(id, |n| n.set_prop(&k, v)));
+            }
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.new_detail).hint_text("New detail name").desired_width(ui.available_width() - 50.0));
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let key = self.new_detail.trim().to_string();
+                if (ui.add_enabled(!key.is_empty(), egui::Button::new("Add")).clicked() || enter) && !key.is_empty() && !keys.contains(&key) {
+                    self.checkpoint();
+                    self.update_node(id, |n| n.props.push((key, "…".into())));
+                    self.new_detail.clear();
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
+
     fn node_properties(&mut self, ui: &mut egui::Ui, id: u64) {
         let Some(node) = self.diagram().and_then(|d| d.node(id)).cloned() else { return };
         let spec = self.cat.spec(&node.elem);
@@ -1416,6 +1560,7 @@ impl App {
         let r = ui.add(egui::TextEdit::multiline(&mut doc).desired_rows(3).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.update_node(id, |n| n.doc = doc));
         ui.add_space(8.0);
+        self.node_details(ui, &node);
         ui.horizontal(|ui| {
             ui.label("Fill");
             let mut c = render::node_fill(&node, &spec);
@@ -1544,9 +1689,17 @@ impl App {
 
         // Zoom and pan with the wheel or trackpad.
         if resp.hovered() {
-            let (scroll, zoom_delta, hover) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
+            // Pinch and Ctrl + scroll arrive as zoom. Linux touchpads don't send pinch to apps,
+            // so "Scroll zooms" turns two-finger up/down scrolling into zoom instead.
+            let (scroll, zoom_delta, hover, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos(), i.modifiers.shift));
             if zoom_delta != 1.0 {
                 self.zoom_by(zoom_delta, hover);
+            } else if self.scroll_zooms && !shift && scroll.y != 0.0 {
+                self.zoom_by((scroll.y / 250.0).exp(), hover);
+                if scroll.x != 0.0 {
+                    let (pan, zoom) = self.view_state();
+                    self.set_view_state(pan + vec2(scroll.x, 0.0), zoom);
+                }
             } else if scroll != Vec2::ZERO {
                 let (pan, zoom) = self.view_state();
                 self.set_view_state(pan + scroll, zoom);
@@ -1564,6 +1717,7 @@ impl App {
             self.paint_overlay(ui, &painter, &resp);
         }
         self.inline_editor(ui);
+        self.details_tooltip(&resp);
         resp.context_menu(|ui| self.context_menu(ui));
         if !self.hide_selection {
             self.zoom_controls(ui, rect);
@@ -2126,18 +2280,14 @@ impl App {
         });
         let Some(c) = choice else { return };
         let action = std::mem::replace(&mut self.confirm, Pending::None);
-        let go = match c {
-            0 => self.save(false),
-            1 => true,
-            _ => false,
-        };
-        if go {
-            if matches!(action, Pending::Quit) {
+        match c {
+            0 => self.save(false, action),
+            1 if matches!(action, Pending::Quit) => {
                 self.saved = self.project.clone();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else {
-                self.run_pending(action);
             }
+            1 => self.run_pending(action),
+            _ => {}
         }
     }
 }
@@ -2221,7 +2371,7 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
     let view = match spec.kind {
         Kind::Edge(_) => {
             // Tiny (not zero-sized) end shapes so the boundary maths stays finite.
-            let dot = |id: u64, x: f32| Node { id, elem: "Gate".into(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [x - 1.0, -1.0, 2.0, 2.0], fill: None };
+            let dot = |id: u64, x: f32| Node { id, elem: "Gate".into(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [x - 1.0, -1.0, 2.0, 2.0], fill: None, props: vec![] };
             let d = Diagram {
                 id: 0,
                 name: String::new(),
@@ -2235,7 +2385,7 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
         Kind::Node(_) => {
             let aspect = spec.size.x / spec.size.y;
             let (w, h) = if aspect > r.width() / r.height() { (r.width(), r.width() / aspect) } else { (r.height() * aspect, r.height()) };
-            let node = Node { id: 0, elem: spec.id.clone(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, spec.size.x, spec.size.y], fill: None };
+            let node = Node { id: 0, elem: spec.id.clone(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, spec.size.x, spec.size.y], fill: None, props: vec![] };
             let mut s = spec.clone();
             s.keyword = None;
             render::node_items(&node, &s, pal, &mut items);

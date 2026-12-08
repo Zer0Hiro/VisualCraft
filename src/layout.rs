@@ -23,8 +23,9 @@ pub fn movable(d: &Diagram, cat: &Catalog) -> Vec<u64> {
 }
 
 /// New top-left corners for `ids`, in layers starting at `origin`, snapped to `grid`.
-/// Within a layer shapes keep their current left-to-right order.
-pub fn layered(d: &Diagram, cat: &Catalog, ids: &[u64], origin: Pos2, grid: f32) -> Vec<(u64, f32, f32)> {
+/// Layers run top to bottom, or left to right when `horizontal`; within a layer shapes keep
+/// their current order across it.
+pub fn layered(d: &Diagram, cat: &Catalog, ids: &[u64], origin: Pos2, grid: f32, horizontal: bool) -> Vec<(u64, f32, f32)> {
     // Edges as (upper, lower). Inheritance-like arrows point at the parent, which goes on top.
     let links: Vec<(u64, u64)> = d
         .edges
@@ -57,20 +58,27 @@ pub fn layered(d: &Diagram, cat: &Catalog, ids: &[u64], origin: Pos2, grid: f32)
         }
         rows[l].push(id);
     }
+    // Work in (across, along) axes: across a layer, then from layer to layer.
+    let (a, b) = if horizontal { (1, 0) } else { (0, 1) };
     let rect = |id: u64| d.node(id).map(|n| n.rect).unwrap_or_default();
     for row in &mut rows {
-        row.sort_by(|a, b| rect(*a)[0].total_cmp(&rect(*b)[0]));
+        row.sort_by(|p, q| rect(*p)[a].total_cmp(&rect(*q)[a]));
     }
+    let (gap_across, gap_along) = if horizontal { (GAP_X / 2.0, GAP_Y) } else { (GAP_X, GAP_Y) };
+    let start = [origin.x, origin.y];
     let mut placed = vec![];
-    let mut y = origin.y;
+    let mut along = start[b];
     for row in &rows {
-        let mut x = origin.x;
-        let h = row.iter().map(|&id| rect(id)[3]).fold(0.0, f32::max);
+        let mut across = start[a];
+        let depth = row.iter().map(|&id| rect(id)[2 + b]).fold(0.0, f32::max);
         for &id in row {
-            placed.push((id, snap(x, grid), snap(y, grid)));
-            x += rect(id)[2] + GAP_X;
+            let mut pos = [0.0; 2];
+            pos[a] = across;
+            pos[b] = along;
+            placed.push((id, snap(pos[0], grid), snap(pos[1], grid)));
+            across += rect(id)[2 + a] + gap_across;
         }
-        y += h + GAP_Y;
+        along += depth + gap_along;
     }
     placed
 }

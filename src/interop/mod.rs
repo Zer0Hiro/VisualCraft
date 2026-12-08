@@ -9,6 +9,7 @@ mod mermaid;
 mod plantuml;
 mod sqlite;
 mod vpp;
+mod notes;
 mod xml;
 mod xmi;
 
@@ -127,7 +128,18 @@ pub fn import(path: &Path, cat: &Catalog) -> Result<Project, String> {
     Ok(p)
 }
 
+/// Read a text format, then apply its layout notes and direction.
 fn import_text(format: Format, text: &str) -> Result<Vec<Sketch>, String> {
+    let mut sketches = parse_text(format, text)?;
+    let horizontal = wants_horizontal(format, text);
+    for s in &mut sketches {
+        s.horizontal |= horizontal;
+        notes::apply(text, s);
+    }
+    Ok(sketches)
+}
+
+fn parse_text(format: Format, text: &str) -> Result<Vec<Sketch>, String> {
     match format {
         Format::Mermaid => mermaid::import(text),
         Format::PlantUml => plantuml::import(text),
@@ -142,14 +154,30 @@ fn import_text(format: Format, text: &str) -> Result<Vec<Sketch>, String> {
 /// write the first diagram).
 pub fn export(diagrams: &[&Diagram], format: Format, cat: &Catalog) -> Result<String, String> {
     let first = diagrams.first().ok_or("Nothing to export")?;
+    // Text formats have no place for positions, colours or details, so they ride along in
+    // comments that other tools skip and VisualCraft reads back.
     Ok(match format {
-        Format::Mermaid => mermaid::export(first, cat),
-        Format::PlantUml => plantuml::export(first, cat),
+        Format::Mermaid => format!("{}{}", mermaid::export(first, cat), notes::write(first, "%%")),
+        Format::PlantUml => notes::insert_before(&plantuml::export(first, cat), "@enduml", &notes::write(first, "'")),
         Format::DrawIo => drawio::export(diagrams, cat),
         Format::Xmi => xmi::export(diagrams, cat),
-        Format::Dot => dot::export(first, cat),
+        Format::Dot => notes::insert_before(&dot::export(first, cat), "}", &notes::write(first, "//")),
         Format::VisualCraft | Format::Vpp => return Err(format!("Can't export as {}", format.label())),
     })
+}
+
+/// Whether a text file asks for its layers to run left to right.
+fn wants_horizontal(format: Format, text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    match format {
+        Format::Mermaid => text.lines().map(str::trim).filter(|l| !l.starts_with("%%")).take(4).any(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            matches!(w.as_slice(), [h, d, ..] if (h.starts_with("flowchart") || h.starts_with("graph") || *h == "direction") && matches!(*d, "LR" | "RL"))
+        }),
+        Format::PlantUml => lower.contains("left to right direction"),
+        Format::Dot => lower.replace([' ', '"'], "").contains("rankdir=lr") || lower.replace([' ', '"'], "").contains("rankdir=rl"),
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +192,8 @@ pub struct Sketch {
     pub kind: String,
     pub nodes: Vec<SNode>,
     pub edges: Vec<SEdge>,
+    /// The file asks for left-to-right layout (Mermaid LR, PlantUML "left to right", DOT rankdir=LR).
+    pub horizontal: bool,
     keys: HashMap<String, usize>,
 }
 
@@ -177,6 +207,8 @@ pub struct SNode {
     /// Position and size when the file has them.
     pub rect: Option<[f32; 4]>,
     pub fill: Option<[u8; 4]>,
+    pub doc: String,
+    pub props: Vec<(String, String)>,
 }
 
 #[derive(Default, Clone)]
@@ -283,9 +315,11 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                 name: n.name.clone(),
                 stereotype: n.stereotype.clone(),
                 body: n.body.clone(),
-                doc: String::new(),
+                doc: n.doc.clone(),
                 rect,
-                fill: n.fill,
+                // A fill equal to the element's usual colour stays default, so theme changes apply.
+                fill: n.fill.filter(|c| *c != spec.fill.to_srgba_unmultiplied()),
+                props: n.props.clone(),
             });
         }
         for e in &s.edges {
@@ -302,14 +336,15 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                 to_label: e.to_label.clone(),
             });
         }
-        place(&mut d, &unplaced, cat);
+        place(&mut d, &unplaced, cat, s.horizontal);
+        stack_containers(&mut d, cat);
         p.diagrams.push(d);
     }
     p
 }
 
 /// Lifelines go in a row, tall enough for their messages; everything else in layers.
-fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog) {
+fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog, horizontal: bool) {
     if unplaced.is_empty() {
         return;
     }
@@ -329,13 +364,26 @@ fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog) {
         return;
     }
     let top = if lifelines.is_empty() { 40.0 } else { d.nodes.iter().map(|n| n.rect[1] + n.rect[3]).fold(0.0, f32::max) + 60.0 };
-    let placed = layout::layered(d, cat, &rest, pos2(40.0, top), 10.0);
+    let placed = layout::layered(d, cat, &rest, pos2(40.0, top), 10.0, horizontal);
     for (id, x, y) in placed {
         if let Some(n) = d.node_mut(id) {
             n.rect[0] = x;
             n.rect[1] = y;
         }
     }
+}
+
+/// Containers (boundaries, packages, pools, frames) are drawn first, largest first, so the
+/// shapes inside them stay visible. Everything else keeps the file's order.
+fn stack_containers(d: &mut Diagram, cat: &Catalog) {
+    let rank = |n: &Node| {
+        if crate::shapes::is_container(cat.spec(&n.elem).shape()) {
+            -(n.rect[2] * n.rect[3])
+        } else {
+            0.0
+        }
+    };
+    d.nodes.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
 }
 
 // ---------------------------------------------------------------------------
@@ -593,5 +641,43 @@ mod tests {
                 assert!(edges >= d.edges.len() / 2, "{f:?} {}: {edges} of {} connectors\n{text}", d.name, d.edges.len());
             }
         }
+    }
+
+    /// Positions, colours, order and details come back from every export.
+    #[test]
+    fn exports_keep_layout_colours_and_details() {
+        let cat = Catalog::load();
+        let mut d = crate::sample::sample_project(&cat).diagrams.into_iter().find(|d| d.kind == "Class Diagram").unwrap();
+        d.nodes[0].fill = Some([200, 30, 40, 255]);
+        d.nodes[0].props = vec![("ID".into(), "C-1".into()), ("Notes".into(), "two\nlines".into())];
+        d.nodes[0].doc = "Described \"here\"".into();
+        for f in [Format::Mermaid, Format::PlantUml, Format::Dot, Format::DrawIo] {
+            let text = export(&[&d], f, &cat).unwrap();
+            let p = finish("x".into(), import_text(f, &text).unwrap(), &cat);
+            let back = &p.diagrams[0];
+            for n in &d.nodes {
+                // Some formats have no notes or similar shapes; those may be left out.
+                let Some(m) = back.nodes.iter().find(|m| m.name == n.name) else { continue };
+                assert_eq!(&m.rect[..2], &n.rect[..2], "{f:?}: {} moved\n{text}", n.name);
+            }
+            let first = back.nodes.iter().find(|m| m.name == d.nodes[0].name).unwrap();
+            assert_eq!(first.fill, Some([200, 30, 40, 255]), "{f:?}");
+            if f != Format::DrawIo {
+                assert_eq!(first.props, d.nodes[0].props, "{f:?}");
+                assert_eq!(first.doc, d.nodes[0].doc, "{f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn layout_direction_is_read() {
+        assert!(wants_horizontal(Format::Mermaid, "flowchart LR\n A-->B"));
+        assert!(!wants_horizontal(Format::Mermaid, "flowchart TD\n A-->B"));
+        assert!(wants_horizontal(Format::PlantUml, "@startuml\nleft to right direction\n@enduml"));
+        assert!(wants_horizontal(Format::Dot, "digraph { rankdir = \"LR\"; a -> b }"));
+        let cat = Catalog::load();
+        let p = finish("x".into(), import_text(Format::Mermaid, "flowchart LR\n A[One] --> B[Two]").unwrap(), &cat);
+        let (a, b) = (&p.diagrams[0].nodes[0], &p.diagrams[0].nodes[1]);
+        assert!(b.rect[0] > a.rect[0] && b.rect[1] == a.rect[1]);
     }
 }

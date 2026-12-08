@@ -128,6 +128,51 @@ fn kind_for(vp: &str) -> &'static str {
     }
 }
 
+/// The first quoted text in `v`, with its escapes undone.
+fn first_quoted(v: &str) -> Option<String> {
+    let start = v.find('"')? + 1;
+    let mut out = String::new();
+    let mut it = v[start..].chars();
+    while let Some(c) = it.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match it.next() {
+                Some('n') => out.push('\n'),
+                Some(o) => out.push(o),
+                None => {}
+            },
+            o => out.push(o),
+        }
+    }
+    None
+}
+
+/// Named tagged values in a `taggedValues={…TaggedValueContainer…}` field, in order.
+fn tagged_values(v: &str) -> Vec<(String, String)> {
+    let parts: Vec<&str> = v.split(":TaggedValue {").collect();
+    let mut out = vec![];
+    for w in parts.windows(2) {
+        // The tag's name is the quoted text right before ":TaggedValue {".
+        let before = w[0].trim_end();
+        let Some(end) = before.strip_suffix('"') else { continue };
+        let Some(open) = end.rfind('"') else { continue };
+        let name = end[open + 1..].to_string();
+        // Its own fields run to the next tag; a value is a quoted value_string.
+        let value = w[1].find("value_string=").and_then(|i| first_quoted(&w[1][i..])).unwrap_or_default();
+        if !name.is_empty() {
+            out.push((name, value.trim().to_string()));
+        }
+    }
+    out
+}
+
+/// A colour written as `(r, g, b, a)`; for a fill, its first colour.
+fn colour(v: &str) -> Option<[u8; 4]> {
+    let v = v.find("@color1").map(|i| &v[i + "@color1".len()..]).unwrap_or(v);
+    let nums: Vec<u8> = v.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).take(4).filter_map(|x| x.parse().ok()).collect();
+    (nums.len() == 4).then(|| [nums[0], nums[1], nums[2], nums[3]])
+}
+
 fn s(row: &HashMap<String, Value>, k: &str) -> String {
     row.get(k).and_then(Value::text).unwrap_or_default()
 }
@@ -172,6 +217,28 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             .unwrap_or_default()
     };
 
+    // Description, ID and the named details (a use case's level, status, preconditions...).
+    let details_of = |model_id: &str| -> (String, Vec<(String, String)>) {
+        let Some(m) = model_by_id.get(model_id) else { return (String::new(), vec![]) };
+        let def = parse_def(&s(m, "DEFINITION"));
+        let doc = def.fields.get("documentation_plain").or(def.fields.get("documentation")).map(|v| unquote(v)).unwrap_or_default();
+        let mut props = vec![];
+        let user_id = s(m, "USER_ID");
+        if !user_id.is_empty() {
+            props.push(("ID".to_string(), user_id));
+        }
+        if let Some(v) = def.fields.get("primaryActors") {
+            let names: Vec<String> = v.split(['<', '>', ',', '(', ')']).map(str::trim).filter(|x| !x.is_empty()).map(|r| model_name(r.rsplit(':').next().unwrap_or(r))).filter(|n| !n.is_empty()).collect();
+            if !names.is_empty() {
+                props.push(("Primary actors".to_string(), names.join(", ")));
+            }
+        }
+        if let Some(v) = def.fields.get("taggedValues") {
+            props.extend(tagged_values(v).into_iter().filter(|(_, v)| !v.is_empty()));
+        }
+        (doc, props)
+    };
+
     let mut out = vec![];
     for d in &diagrams {
         let id = s(d, "ID");
@@ -195,8 +262,24 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             }
             (x, y)
         };
+        // Containers before what they hold, so boundaries and packages are drawn underneath.
+        let depth = |i: usize| {
+            let mut n = 0;
+            let mut cur = by_id.get(&s(mine[i].0, "PARENT_ID")).copied();
+            while let Some(c) = cur {
+                n += 1;
+                if n > 64 {
+                    break;
+                }
+                cur = by_id.get(&s(mine[c].0, "PARENT_ID")).copied();
+            }
+            n
+        };
+        let mut order: Vec<usize> = (0..mine.len()).collect();
+        order.sort_by_key(|&i| depth(i));
         let mut connectors = vec![];
-        for (i, (e, def)) in mine.iter().enumerate() {
+        for i in order {
+            let (e, def) = &mine[i];
             if def.fields.contains_key("_fromShape") && def.fields.contains_key("_toShape") {
                 connectors.push(i);
                 continue;
@@ -209,6 +292,9 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             n.rect = Some([x, y, num(def, "width").max(10.0), num(def, "height").max(10.0)]);
             n.body = body_of(&model_id);
             n.stereotype = stereotypes_of(&model_id);
+            // Only an explicit fill counts; `background` is written for every shape, even unfilled ones.
+            n.fill = def.fields.get("_fillColor").and_then(|v| colour(v));
+            (n.doc, n.props) = details_of(&model_id);
         }
         // Messages and other connectors keep their top-to-bottom order.
         connectors.sort_by(|a, b| num(&mine[*a].1, "y").total_cmp(&num(&mine[*b].1, "y")));
@@ -243,6 +329,9 @@ mod tests {
         assert_eq!(unquote(&d.fields["name"]), "a;b");
         assert_eq!(ref_id(&d.fields["_fromShape"]), "tEUB0");
         assert_eq!(parse_def("x:NULL:ControlFlow {\n}").name, None);
+        let tv = "{a:\"\":TaggedValueContainer {\n Child=(\n {b:\"Level\":TaggedValue {\n value_string=\"High\";\n type=2;\n }}, \n {c:\"Author\":TaggedValue {\n pmAuthor=\"x\";\n value_string=\"\";\n }})}}";
+        assert_eq!(tagged_values(tv), vec![("Level".to_string(), "High".to_string()), ("Author".to_string(), String::new())]);
+        assert_eq!(colour("(\n@gradientStyle=1;, @color1=(\n 1, \n 2, 3, 4));"), Some([1, 2, 3, 4]));
     }
 
     /// The sample project that ships with the original, when it's installed here.
@@ -258,6 +347,11 @@ mod tests {
         // The original saved its class shapes at the creation size VisualCraft uses.
         let size = crate::catalog::Catalog::load().spec("Class").size;
         assert!(class.nodes.iter().all(|n| n.rect.is_some_and(|r| r[2] == size.x && r[3] == size.y)));
+        // A use case keeps its ID and who its primary actor is.
+        let uc = sketches.iter().flat_map(|s| &s.nodes).find(|n| n.elem == "UseCase").unwrap();
+        assert!(uc.props.iter().any(|(k, v)| k == "ID" && v.starts_with("UC")));
+        assert!(uc.props.iter().any(|(k, _)| k == "Primary actors"));
+        assert_eq!(uc.fill, Some([122, 207, 245, 255]));
         let activity = sketches.iter().find(|s| s.kind == "Activity Diagram").unwrap();
         assert!(!activity.edges.is_empty());
     }

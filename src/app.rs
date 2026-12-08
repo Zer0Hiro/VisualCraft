@@ -773,6 +773,13 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl App {
+    /// One frame of the whole window.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if self.style_applied != Some(self.dark) {
             apply_style(&ctx, self.dark);
@@ -1536,11 +1543,15 @@ impl App {
                 let r = ui.add(edit.desired_width(f32::INFINITY).id_salt(("detail", id, key.as_str())));
                 self.text_changed(r, |app| app.update_node(id, |n| n.set_prop(&k, v)));
             }
-            ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.new_detail).hint_text("New detail name").desired_width(ui.available_width() - 50.0));
+            // Button first, right to left, so the box only takes the room left over (a fixed guess
+            // made the row overflow, and the panel grew by a little every frame).
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let key = self.new_detail.trim().to_string();
+                let add = ui.add_enabled(!key.is_empty(), egui::Button::new("Add")).clicked();
+                let r = ui.add(egui::TextEdit::singleline(&mut self.new_detail).hint_text("New detail name").desired_width(ui.available_width()));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 let key = self.new_detail.trim().to_string();
-                if (ui.add_enabled(!key.is_empty(), egui::Button::new("Add")).clicked() || enter) && !key.is_empty() && !keys.contains(&key) {
+                if (add || enter) && !key.is_empty() && !keys.contains(&key) {
                     self.checkpoint();
                     self.update_node(id, |n| n.props.push((key, "…".into())));
                     self.new_detail.clear();
@@ -2591,6 +2602,35 @@ mod tests {
         for k in list("use_case_multiline_details") {
             assert!(model::USE_CASE_DETAILS.iter().any(|(n, kind)| *n == k && matches!(kind, model::DetailKind::Lines)), "{k}");
         }
+    }
+
+    /// Selecting a shape opens its properties without the panel growing a little every frame.
+    #[test]
+    fn properties_panel_keeps_its_width() {
+        let mut app = App::new(None, None);
+        let id = app.diagram().unwrap().nodes.iter().find(|n| n.elem == "InterfaceClass").or(app.diagram().unwrap().nodes.first()).unwrap().id;
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))), ..Default::default() };
+        let (mut widths, mut lefts) = (vec![], vec![]);
+        for frame in 0..40 {
+            // Narrow window: the panel opens when a shape is clicked.
+            if frame == 3 {
+                app.sel = vec![id];
+            }
+            let mut root = egui::Id::NULL;
+            ctx.run_ui(input(), |ui| {
+                root = ui.scope_id();
+                app.draw(ui)
+            })
+            .textures_delta
+            .clear();
+            let w = |name: &str| egui::containers::panel::PanelState::load(&ctx, root.with_salt(egui::IdSalt::new(name))).map(|s| s.outer_rect.width()).unwrap_or(0.0);
+            widths.push(w("right"));
+            lefts.push(w("left"));
+        }
+        assert!(widths[5] > 0.0, "the panel was drawn");
+        assert_eq!(widths[5], widths[39], "panel width drifted: {widths:?}");
+        assert_eq!(lefts[1], lefts[39], "left panel width drifted: {lefts:?}");
     }
 
     /// Undo keeps at most UNDO_LIMIT steps, and new shapes land on the grid.

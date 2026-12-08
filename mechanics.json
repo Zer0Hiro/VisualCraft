@@ -1,0 +1,295 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "grid_size",
+   "group": "canvas",
+   "value": 10,
+   "unit": "diagram units",
+   "source": "v.ddg.r.<init>()V: Ii (GridHeight) = 10 and Ij (GridWidth) = 10; setters v.ddg.r.g(I)V / h(I)V"
+  },
+  {
+   "name": "snap_to_grid_default",
+   "group": "canvas",
+   "value": false,
+   "unit": "bool",
+   "source": "v.ddg.r.<init>()V: Ho (AlignToGrid) = false; setter v.ddg.r.a(Z)V"
+  },
+  {
+   "name": "show_grid_default",
+   "group": "canvas",
+   "value": false,
+   "unit": "bool",
+   "source": "v.ddg.r.<init>()V: Ig (ShowGrid) = false; setter v.ddg.r.s(Z)V"
+  },
+  {
+   "name": "grid_colour",
+   "group": "canvas",
+   "value": "192,192,192",
+   "unit": "RGB",
+   "source": "v.ddg.r.<clinit>()V: bp = Color.LIGHT_GRAY, assigned to Ih (GridColor) in <init>"
+  },
+  {
+   "name": "undo_limit",
+   "group": "editing",
+   "value": 30,
+   "unit": "steps",
+   "source": "v.ddg.r.<init>()V: Hq (UndoLimit) = 30, Hp (UnlimitedUndo) = false; setter v.ddg.r.a(I)V; loaded by v.dde.i.b(Lv/dzb/i;Lv/dda/ac;)Z"
+  },
+  {
+   "name": "recent_files_limit",
+   "group": "files",
+   "value": 10,
+   "unit": "files",
+   "source": "v.ddg.df.a(Ljava/lang/String;)V: if present remove and push to top; else if size == 10 drop the oldest, then push"
+  },
+  {
+   "name": "default_shape_fill",
+   "group": "style",
+   "value": "122,207,245",
+   "unit": "RGB",
+   "source": "v.ddg.r.<clinit>()V: bT = new Color(122,207,245), assigned to Iv (DefaultShapeBackground) in <init>; used as the UML fill"
+  },
+  {
+   "name": "default_font_size",
+   "group": "style",
+   "value": 11,
+   "unit": "pt",
+   "source": "v.ddg.r.<clinit>()V: Font(\"Dialog\", 0, 11) default diagram font"
+  },
+  {
+   "name": "zoom_step",
+   "group": "view",
+   "value": 0.1,
+   "unit": "factor (added)",
+   "source": "v.dft.v.a(AnActionEvent)V Zoom In: zoom + 0.1; v.dft.w.a Zoom Out: zoom - 0.1; v.boo.p.c(D)D / b(D)D add/subtract static v.boo.p.a = 0.1 and clamp"
+  },
+  {
+   "name": "zoom_min",
+   "group": "view",
+   "value": 0.1,
+   "unit": "factor",
+   "source": "v.boo.q.<clinit>()V: minimum 0.1 (times the HiDPI scale via v.cde.bg.a(D)D)"
+  },
+  {
+   "name": "zoom_max",
+   "group": "view",
+   "value": 100.0,
+   "unit": "factor",
+   "source": "v.boo.q.<clinit>()V: maximum 100.0 (times the HiDPI scale); clamped in v.boo.p.a(DLjava/awt/geom/Point2D;)V"
+  },
+  {
+   "name": "zoom_reset",
+   "group": "view",
+   "value": 1.0,
+   "unit": "factor",
+   "source": "v.bpf.a.h(): zoom 1.0 (100%)"
+  },
+  {
+   "name": "zoom_fit_rule",
+   "group": "view",
+   "value": "zoom = min(viewW/w, viewH/h), centred",
+   "unit": "formula",
+   "source": "v.boo.p.a(Ljava/awt/geom/Rectangle2D;)V: z = viewW/rectW; if rectH*z > viewH then z = viewH/rectH; centre the rect; no 100% cap"
+  },
+  {
+   "name": "zoom_fit_padding",
+   "group": "view",
+   "value": 0.05,
+   "unit": "fraction per side",
+   "source": "v.boo.p.d()V: rect.setFrame(x - w/20, y - h/20, w + 2w/20, h + 2h/20) before fitting"
+  },
+  {
+   "name": "zoom_presets",
+   "group": "view",
+   "value": "800,500,200,150,100,75,50,25",
+   "unit": "percent",
+   "source": "v.brd.av.a()[Ljava/lang/String;"
+  },
+  {
+   "name": "class_default_size",
+   "group": "shapes",
+   "value": "80x40",
+   "unit": "diagram units",
+   "source": "v.dkf.au (Class) creation size via v.ceq.rw.b(Dimension)V; rule v.ceq.rw.a(lv,ro): creation size if set, else base size. Grown to fit its text (the original auto-fits)"
+  },
+  {
+   "name": "task_default_size",
+   "group": "shapes",
+   "value": "50x40",
+   "unit": "diagram units",
+   "source": "v.djn.td (BPTask) creation size"
+  },
+  {
+   "name": "subprocess_default_size",
+   "group": "shapes",
+   "value": "100x40",
+   "unit": "diagram units",
+   "source": "v.djn.qr (BPSubProcess) creation size"
+  },
+  {
+   "name": "gateway_default_size",
+   "group": "shapes",
+   "value": "40x40",
+   "unit": "diagram units",
+   "source": "v.djn.dm (BPGateway) creation size"
+  },
+  {
+   "name": "lifeline_default_size",
+   "group": "shapes",
+   "value": "70x150",
+   "unit": "diagram units",
+   "source": "v.dmb.ka (InteractionLifeLine) base size"
+  },
+  {
+   "name": "node_default_size",
+   "group": "shapes",
+   "value": "80x50",
+   "unit": "diagram units",
+   "source": "v.dkz.ag (deployment Node)"
+  },
+  {
+   "name": "part_default_size",
+   "group": "shapes",
+   "value": "70x40",
+   "unit": "diagram units",
+   "source": "v.dkm.al (Part); same for v.dkj.r CommunicationLifeLine and v.dou.b WireflowNode"
+  },
+  {
+   "name": "c4_container_default_size",
+   "group": "shapes",
+   "value": "140x100",
+   "unit": "diagram units",
+   "source": "v.djx.s (C4modelContainer)"
+  },
+  {
+   "name": "collaboration_default_size",
+   "group": "shapes",
+   "value": "340x220",
+   "unit": "diagram units",
+   "source": "v.dnr.bs (Collaboration2) creation size"
+  },
+  {
+   "name": "accept_event_default_size",
+   "group": "shapes",
+   "value": "40x40",
+   "unit": "diagram units",
+   "source": "v.dif.d (AcceptEventAction)"
+  },
+  {
+   "name": "activity_parameter_default_size",
+   "group": "shapes",
+   "value": "70x30",
+   "unit": "diagram units",
+   "source": "v.dif.ch (ActivityParameterNode) creation size"
+  },
+  {
+   "name": "bmm_asset_default_size",
+   "group": "shapes",
+   "value": "120x50",
+   "unit": "diagram units",
+   "source": "BMMAsset shape definition"
+  },
+  {
+   "name": "bmm_influencer_default_size",
+   "group": "shapes",
+   "value": "240x60",
+   "unit": "diagram units",
+   "source": "BMMExternalInfluencer / BMMInfluencingOrganization shape definitions"
+  },
+  {
+   "name": "diagram_types",
+   "group": "catalog",
+   "value": 79,
+   "unit": "types",
+   "source": "original resources/diagram_palette_tooltip/*.xml (84 files) minus 5 outdated ones"
+  },
+  {
+   "name": "palette_entries",
+   "group": "catalog",
+   "value": 1113,
+   "unit": "entries",
+   "source": "original resources/diagram_palette_tooltip/*.xml after removing outdated element kinds (tools/gen_catalog.py)"
+  },
+  {
+   "name": "pool_default_size",
+   "group": "shapes",
+   "value": "640x180",
+   "unit": "diagram units",
+   "estimated": true,
+   "source": "the original's BPPool creation size (80x80, v.djn.lg) is replaced by its layout code; a usable lane size is chosen"
+  },
+  {
+   "name": "event_default_size",
+   "group": "shapes",
+   "value": "36x36",
+   "unit": "diagram units",
+   "estimated": true,
+   "source": "event sizes not traced; chosen"
+  },
+  {
+   "name": "other_shape_sizes",
+   "group": "shapes",
+   "value": "per family",
+   "unit": "diagram units",
+   "estimated": true,
+   "source": "element kinds without a traced size use catalog.rs default_size"
+  },
+  {
+   "name": "wheel_zoom",
+   "group": "view",
+   "value": 1.0015,
+   "unit": "factor per scroll unit",
+   "estimated": true,
+   "source": "Ctrl+wheel zooms proportionally around the pointer (modern behaviour); buttons and shortcuts use the original's 0.1 step"
+  },
+  {
+   "name": "confirm_before_delete",
+   "group": "editing",
+   "value": false,
+   "unit": "bool",
+   "estimated": true,
+   "source": "original asks before deleting; replaced by undo (Ctrl+Z) and a status message"
+  },
+  {
+   "name": "paste_offset",
+   "group": "editing",
+   "value": 20,
+   "unit": "diagram units",
+   "estimated": true,
+   "source": "chosen"
+  },
+  {
+   "name": "layout_gap_x",
+   "group": "arrange",
+   "value": 60,
+   "unit": "diagram units",
+   "estimated": true,
+   "source": "chosen for Tidy up layout"
+  },
+  {
+   "name": "layout_gap_y",
+   "group": "arrange",
+   "value": 80,
+   "unit": "diagram units",
+   "estimated": true,
+   "source": "chosen for Tidy up layout"
+  },
+  {
+   "name": "accent_colour",
+   "group": "style",
+   "value": "99,102,241",
+   "unit": "RGB",
+   "estimated": true,
+   "source": "new modern theme; the original used the Metal look and feel"
+  },
+  {
+   "name": "other_family_fills",
+   "group": "style",
+   "value": "per family",
+   "unit": "RGB",
+   "estimated": true,
+   "source": "the original uses one default fill; other notation families get their own tints here"
+  }
+ ]
+}

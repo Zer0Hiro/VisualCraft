@@ -1,0 +1,42 @@
+//! VisualCraft: a lightweight, modern diagram editor.
+
+mod app;
+mod catalog;
+mod model;
+mod render;
+mod sample;
+mod shapes;
+
+use eframe::egui;
+use std::path::PathBuf;
+
+fn main() -> eframe::Result<()> {
+    let mut screenshot = None;
+    let mut open = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--screenshot" => screenshot = args.next().map(PathBuf::from),
+            "-h" | "--help" => {
+                println!("visualcraft [project.vcraft] [--screenshot out.png]");
+                return Ok(());
+            }
+            _ => open = Some(PathBuf::from(a)),
+        }
+    }
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("VisualCraft")
+        .with_app_id("visualcraft")
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([900.0, 560.0]);
+    if screenshot.is_some() {
+        viewport = viewport.with_active(false);
+        #[cfg(target_os = "windows")]
+        {
+            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+        }
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    eframe::run_native("VisualCraft", options, Box::new(move |_cc| Ok(Box::new(app::App::new(screenshot, open)))))
+}

@@ -2573,6 +2573,8 @@ mod tests {
     #[test]
     fn constants_match_the_mechanics_sheet() {
         assert_eq!(sheet("grid_size").as_f64().unwrap() as f32, GRID);
+        assert_eq!(sheet("layout_gap_x").as_f64().unwrap() as f32, crate::layout::NODE_DISTANCE);
+        assert_eq!(sheet("layout_gap_y").as_f64().unwrap() as f32, crate::layout::LAYER_DISTANCE);
         assert_eq!(sheet("paste_offset").as_f64().unwrap() as f32, PASTE_STEP);
         assert_eq!(sheet("undo_limit").as_u64().unwrap() as usize, UNDO_LIMIT);
         assert_eq!(sheet("recent_files_limit").as_u64().unwrap() as usize, RECENT_LIMIT);

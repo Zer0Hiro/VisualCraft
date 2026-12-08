@@ -274,18 +274,16 @@
     {
       "name": "layout_gap_x",
       "group": "arrange",
-      "value": 60,
+      "value": 20,
       "unit": "diagram units",
-      "estimated": true,
-      "source": "chosen for Tidy up layout"
+      "source": "vpplatform.jar v.ddg.z.<init> bytecode 22-25: bipush 20 -> A (hierarchical layout MinimalNodeDistance; written by v.ddg.z.a(v.dzb.i))"
     },
     {
       "name": "layout_gap_y",
       "group": "arrange",
-      "value": 80,
+      "value": 60,
       "unit": "diagram units",
-      "estimated": true,
-      "source": "chosen for Tidy up layout"
+      "source": "vpplatform.jar v.ddg.z.<init> bytecode 16-19: bipush 60 -> z (hierarchical layout MinimalLayerDistance; written by v.ddg.z.a(v.dzb.i))"
     },
     {
       "name": "accent_colour",

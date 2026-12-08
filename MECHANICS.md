@@ -90,6 +90,21 @@ VisualCraft lists them in this order under Details (`model::USE_CASE_DETAILS`), 
 case's own ID (`USER_ID` column) and primary actors (`primaryActors` field). Choices are drop-down
 lists, and a value another tool wrote that isn't on the list is still kept and shown.
 
+## Tidy up layout (decompiled)
+
+From vpplatform.jar, the original's hierarchical layout options (`v.ddg.z`):
+
+| Setting | Default | Where |
+|---|---|---|
+| MinimalNodeDistance (space between shapes in a layer) | 20 | `v.ddg.z.<init>` bytecode 22-25 (`bipush 20` into `A`), saved under that name by `v.ddg.z.a(v.dzb.i)` bytecode 59-64 |
+| MinimalLayerDistance (space between layers) | 60 | `v.ddg.z.<init>` bytecode 16-19 (`bipush 60` into `z`), saved at bytecode 40-45 |
+| MinimalEdgeDistance | 50 | `v.ddg.z.<init>` bytecode 10-13 (`bipush 50` into `y`), saved at bytecode 21-26 |
+| Orientation | 0 (top to bottom) | `v.ddg.z.<init>` bytecode 33-35 |
+
+VisualCraft: `layout::NODE_DISTANCE = 20` and `layout::LAYER_DISTANCE = 60`, used for Arrange > Tidy up
+layout and for placing shapes from imported files that carry no positions, in both directions.
+VisualCraft draws straight connectors, so the connector spacing isn't used.
+
 ## Paste and duplicate (decompiled)
 
 From lib01.jar and vpplatform.jar (the launcher `/usr/bin/visual-paradigm` is a shell script, so the
@@ -182,4 +197,4 @@ and the bundled Java runtime.
 - New light/dark theme with an indigo accent (99,102,241) instead of the Metal look.
 - BPMN pools start at 640x180 (the original's 80x80 is replaced by its layout code).
 - Element kinds without a traced size use per-family sizes in `catalog.rs`;
-  notation families other than UML get their own tints. Tidy-up gaps 60/80 are chosen.
+  notation families other than UML get their own tints.

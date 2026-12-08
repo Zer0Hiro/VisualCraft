@@ -7,8 +7,10 @@ use crate::shapes;
 use eframe::egui::Pos2;
 use std::collections::HashMap;
 
-const GAP_X: f32 = 60.0;
-const GAP_Y: f32 = 80.0;
+/// The original's hierarchical layout defaults (vpplatform.jar `v.ddg.z.<init>`, saved by
+/// `v.ddg.z.a(v.dzb.i)` as MinimalNodeDistance / MinimalLayerDistance).
+pub const NODE_DISTANCE: f32 = 20.0;
+pub const LAYER_DISTANCE: f32 = 60.0;
 
 /// Shapes the layered layout may move: not containers and not lifelines.
 pub fn movable(d: &Diagram, cat: &Catalog) -> Vec<u64> {
@@ -64,7 +66,7 @@ pub fn layered(d: &Diagram, cat: &Catalog, ids: &[u64], origin: Pos2, grid: f32,
     for row in &mut rows {
         row.sort_by(|p, q| rect(*p)[a].total_cmp(&rect(*q)[a]));
     }
-    let (gap_across, gap_along) = if horizontal { (GAP_X / 2.0, GAP_Y) } else { (GAP_X, GAP_Y) };
+    let (gap_across, gap_along) = (NODE_DISTANCE, LAYER_DISTANCE);
     let start = [origin.x, origin.y];
     let mut placed = vec![];
     let mut along = start[b];

@@ -353,16 +353,32 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
     p
 }
 
+/// A lifeline's rank in the original's left-to-right order (v.cgo.a.a(h, w) in vpplatform.jar:
+/// actor 0, boundary 1, control 2, entity 3, anything else 1).
+fn lifeline_rank(shape: crate::catalog::Shape) -> u8 {
+    use crate::catalog::Shape::*;
+    match shape {
+        ActorLifeline => 0,
+        ControlLifeline => 2,
+        EntityLifeline => 3,
+        _ => 1,
+    }
+}
+
 /// Lifelines go in a row, tall enough for their messages; everything else in layers.
 fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog, horizontal: bool) {
     if unplaced.is_empty() {
         return;
     }
     let is_lifeline = |elem: &str| crate::shapes::is_lifeline(cat.spec(elem).shape());
-    let lifelines: Vec<u64> = d.nodes.iter().filter(|n| unplaced.contains(&n.id) && is_lifeline(&n.elem)).map(|n| n.id).collect();
+    let mut lifelines: Vec<u64> = d.nodes.iter().filter(|n| unplaced.contains(&n.id) && is_lifeline(&n.elem)).map(|n| n.id).collect();
+    // Left to right in the original's ranks (v.cgo.a.a in vpplatform.jar): actors, then
+    // boundaries and plain lifelines, then controls, then entities; order within a rank is kept.
+    lifelines.sort_by_key(|id| d.node(*id).map_or(1, |n| lifeline_rank(cat.spec(&n.elem).shape())));
     let messages = d.edges.len() as f32;
     let mut x = 40.0;
-    for n in d.nodes.iter_mut().filter(|n| lifelines.contains(&n.id)) {
+    for id in lifelines.clone() {
+        let Some(n) = d.node_mut(id) else { continue };
         n.rect[2] = n.rect[2].max(((n.name.chars().count() as f32 * 7.0 + 30.0) / 10.0).ceil() * 10.0).max(120.0);
         n.rect[0] = x;
         n.rect[1] = 40.0;

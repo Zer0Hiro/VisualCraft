@@ -444,6 +444,20 @@
       "source": "_captionUIModel of Activation / InteractionOperand in a read-only .vpp"
     },
     {
+      "name": "lifeline_rank_order",
+      "group": "layout",
+      "value": "actor 0, boundary 1, control 2, entity 3, other 1",
+      "unit": "",
+      "source": "v.cgo.a.a(eal.h, eal.w) in vpplatform.jar (stereotypes.b(\"boundary\"/\"control\"/\"entity\"), CollaborationActor -> 0)"
+    },
+    {
+      "name": "lifeline_rank_wrap",
+      "group": "layout",
+      "value": 99,
+      "unit": "lifelines per row",
+      "source": "v.cgo.a: private static final int a = 99; rank row = index/99 + base (not copied)"
+    },
+    {
       "name": "lifeline_icon_head",
       "group": "vpp import",
       "value": 35,

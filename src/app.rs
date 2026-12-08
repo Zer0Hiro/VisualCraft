@@ -28,8 +28,10 @@ const ZOOM_STEP: f32 = 0.1;
 /// (v.ceq.lv.a(MouseWheelEvent, JScrollBar, JScrollBar) bytecode 82-94), with Java's usual
 /// scroll amount of 3.
 pub const WHEEL_LINE_PX: f32 = 30.0;
-/// A deep royal blue, as in the cards design the person picked.
-const ACCENT: Color32 = Color32::from_rgb(29, 43, 226);
+/// A dark teal: the colour of whatever is selected or being dragged.
+const ACCENT: Color32 = Color32::from_rgb(15, 118, 110);
+/// How long a message stays on the canvas before it fades away.
+const TOAST_SECS: f32 = 6.0;
 
 #[derive(Clone, PartialEq)]
 enum Tool {
@@ -122,6 +124,9 @@ pub struct App {
     show_grid: bool,
     snap: bool,
     status: String,
+    /// The message the toast is showing, and when it appeared (to hide it after a while).
+    toast: String,
+    toast_at: f64,
     editing: Option<(u64, String)>,
     clipboard: (Vec<Node>, Vec<Edge>),
     recent: Vec<PathBuf>,
@@ -157,7 +162,7 @@ impl App {
     pub fn new(screenshot_path: Option<PathBuf>, open: Option<PathBuf>) -> Self {
         let cat = Catalog::load();
         let project = crate::sample::sample_project(&cat);
-        let status = "Welcome! Pick a diagram on the left, or create one with + New.".to_string();
+        let status = "Welcome! Pick a diagram on the left, or create one with +.".to_string();
         let mut app = App {
             cat,
             saved: project.clone(),
@@ -178,6 +183,8 @@ impl App {
             show_grid: false,
             snap: false,
             status,
+            toast: String::new(),
+            toast_at: 0.0,
             editing: None,
             clipboard: (vec![], vec![]),
             recent: load_recent(),
@@ -225,25 +232,25 @@ impl App {
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).default_width(340.0).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-            ui.label(RichText::new("APPEARANCE").small().strong().weak());
+            section(ui, "Appearance");
             ui.horizontal(|ui| {
                 ui.label("Theme");
                 ui.add_space(12.0);
                 for (dark, label) in [(false, "Light"), (true, "Dark")] {
                     let on = self.dark == dark;
-                    if ui.add(egui::Button::selectable(on, RichText::new(label).color(if on { Color32::WHITE } else { ui.visuals().text_color() })).corner_radius(CornerRadius::same(12))).clicked() {
+                    if ui.add(egui::Button::selectable(on, label)).clicked() {
                         self.dark = dark;
                     }
                 }
             });
             ui.add_space(8.0);
-            ui.label(RichText::new("CANVAS").small().strong().weak());
-            ui.checkbox(&mut self.show_grid, "Show grid");
-            ui.checkbox(&mut self.snap, "Snap to grid");
-            ui.checkbox(&mut self.show_props, "Always show the properties panel");
+            section(ui, "Canvas");
+            check(ui, &mut self.show_grid, "Show grid");
+            check(ui, &mut self.snap, "Snap to grid");
+            check(ui, &mut self.show_props, "Always show the properties panel");
             ui.add_space(8.0);
-            ui.label(RichText::new("TOUCHPAD AND MOUSE").small().strong().weak());
-            ui.checkbox(&mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
+            section(ui, "Touchpad and mouse");
+            check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
             ui.add_space(8.0);
             if ui.button("Reset to defaults").clicked() {
                 self.set_prefs(Prefs::default());
@@ -947,41 +954,25 @@ impl App {
         let title = format!("{}{} — VisualCraft", if self.dirty() { "● " } else { "" }, self.project.name);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 
+        // A message is shown as a toast from the moment it changes.
+        if self.status != self.toast {
+            self.toast = self.status.clone();
+            self.toast_at = ctx.input(|i| i.time);
+        }
+
         let wide = ctx.content_rect().width() >= 1100.0;
-        // Floating white cards on a soft grey backdrop: the sidebar and properties run full
-        // height, the toolbar card sits over the canvas between them.
+        // Flat panels edge to edge, parted by hairlines: the bar on top and the status line below
+        // run the full width, the sidebar and properties stand between them beside the canvas.
         let dark = self.dark;
-        let around = |l: i8, r: i8, t: i8, b: i8| egui::Frame::new().fill(backdrop(dark)).inner_margin(egui::Margin { left: l, right: r, top: t, bottom: b });
-        let fill = |ui: &mut egui::Ui| ui.set_min_size(ui.available_size());
-        egui::Panel::left("left").show_separator_line(false).frame(around(12, 6, 12, 12)).default_size(if wide { 270.0 } else { 220.0 }).min_size(190.0).show(ui, |ui| {
-            card(dark).show(ui, |ui| {
-                fill(ui);
-                self.left_panel(ui)
-            });
-        });
+        let flat = |left: i8, right: i8, top: i8, bottom: i8| egui::Frame::new().fill(panel_fill(dark)).inner_margin(egui::Margin { left, right, top, bottom });
+        egui::Panel::top("menu").show_separator_line(true).frame(flat(14, 10, 0, 0)).exact_size(44.0).show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("status").show_separator_line(true).frame(flat(12, 10, 0, 0)).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("left").show_separator_line(true).frame(flat(8, 8, 12, 0)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
         // On narrow screens the properties panel only opens for a selection, leaving room to draw.
         if wide || self.show_props || !self.sel.is_empty() {
-            egui::Panel::right("right").show_separator_line(false).frame(around(6, 12, 12, 12)).default_size(if wide { 290.0 } else { 250.0 }).min_size(220.0).show(ui, |ui| {
-                card(dark).show(ui, |ui| {
-                    fill(ui);
-                    self.right_panel(ui)
-                });
-            });
+            egui::Panel::right("right").show_separator_line(true).frame(flat(16, 16, 14, 0)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
         }
-        egui::Panel::top("menu").show_separator_line(false).frame(around(6, 6, 12, 6)).show(ui, |ui| {
-            card(dark).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                self.top_bar(ui)
-            });
-        });
-        egui::Panel::bottom("status").show_separator_line(false).frame(around(10, 10, 0, 4)).exact_size(26.0).show(ui, |ui| self.status_bar(ui));
-        let bg = if dark { Color32::from_rgb(15, 19, 28) } else { Color32::from_rgb(247, 248, 250) };
-        egui::CentralPanel::default().frame(around(6, 6, 6, 6)).show(ui, |ui| {
-            egui::Frame::new().fill(bg).stroke(Stroke::new(1.0, card_line(dark))).corner_radius(16).show(ui, |ui| {
-                fill(ui);
-                self.canvas(ui)
-            });
-        });
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas_fill(dark))).show(ui, |ui| self.canvas(ui));
 
         self.new_diagram_window(&ctx);
         self.settings_window(&ctx);
@@ -1161,24 +1152,21 @@ impl App {
     // ----- panels ---------------------------------------------------------
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            // Where you are: project / diagram, like a breadcrumb.
-            // It takes only the room the buttons leave, and is cut short (or left out) to fit.
-            let here = self.diagram().map(|d| d.name.clone()).unwrap_or_default();
-            let room = (ui.available_width() - 620.0).min(380.0);
-            if room > 80.0 {
-                let strong = ui.visuals().strong_text_color();
-                let project = self.project.name.clone();
-                ui.allocate_ui_with_layout(vec2(room, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_max_width(room);
-                    ui.add(egui::Label::new(RichText::new(format!("{project} /")).weak().size(14.0)).truncate());
-                    ui.add(egui::Label::new(RichText::new(here).strong().size(14.0).color(strong)).truncate());
-                });
-                ui.add_space(6.0);
-            }
-            ui.menu_button("File", |ui| self.file_menu(ui));
-            ui.menu_button("Edit", |ui| self.edit_menu(ui));
-            ui.menu_button("View", |ui| {
+        use egui::containers::menu::MenuButton;
+        fn menu(label: &str) -> MenuButton<'_> {
+            MenuButton::from_button(egui::Button::new(RichText::new(label).size(14.0)).frame_when_inactive(false))
+        }
+        let dark = self.dark;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            paint_logo(ui.painter(), logo, ink(dark));
+            ui.add_space(4.0);
+            bold_label(ui, "VisualCraft", 15.0, ink(dark));
+            ui.add_space(12.0);
+            menu("File").ui(ui, |ui| self.file_menu(ui));
+            menu("Edit").ui(ui, |ui| self.edit_menu(ui));
+            menu("View").ui(ui, |ui| {
                 if ui.add(egui::Button::new("Zoom in").shortcut_text("Ctrl +")).clicked() {
                     self.zoom_step(true);
                 }
@@ -1193,57 +1181,74 @@ impl App {
                     self.fit_view();
                 }
                 ui.separator();
-                ui.checkbox(&mut self.show_grid, "Show grid");
-                ui.checkbox(&mut self.snap, "Snap to grid");
-                ui.checkbox(&mut self.show_props, "Always show properties");
-                ui.checkbox(&mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
-                ui.checkbox(&mut self.dark, "Dark mode");
+                check(ui, &mut self.show_grid, "Show grid");
+                check(ui, &mut self.snap, "Snap to grid");
+                check(ui, &mut self.show_props, "Always show properties");
+                check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
+                check(ui, &mut self.dark, "Dark mode");
                 ui.separator();
                 if ui.button("Settings…").clicked() {
                     self.settings_open = true;
                 }
             });
-            ui.menu_button("Arrange", |ui| self.arrange_menu(ui));
-            ui.separator();
-            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
-                self.do_undo();
+            menu("Arrange").ui(ui, |ui| self.arrange_menu(ui));
+
+            // The buttons on the right always fit; "Unsaved changes" and then the breadcrumb only
+            // get the room that is left. (Measured from the cursor: a row's available width can
+            // be the whole row.)
+            const ACTIONS: f32 = 252.0;
+            const UNSAVED: f32 = 124.0;
+            let room = ui.max_rect().right() - ui.cursor().left() - ACTIONS;
+            let unsaved = self.dirty() && room > UNSAVED;
+            let crumb = (room - if unsaved { UNSAVED } else { 0.0 } - 40.0).min(460.0);
+            if crumb > 90.0 {
+                ui.add_space(10.0);
+                let (bar, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
+                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, hairline(dark)));
+                ui.add_space(12.0);
+                let here = self.diagram().map(|d| d.name.clone()).unwrap_or_default();
+                let project = self.project.name.clone();
+                ui.allocate_ui_with_layout(vec2(crumb, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_max_width(crumb);
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    // With little room the diagram's name alone says where you are.
+                    if crumb > 280.0 || here.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(project).color(muted(dark)).size(14.0)).truncate());
+                    }
+                    if !here.is_empty() {
+                        if crumb > 280.0 {
+                            ui.label(RichText::new("/").color(muted(dark)).size(14.0));
+                        }
+                        ui.add(egui::Label::new(RichText::new(here).color(ink(dark)).size(14.0)).truncate());
+                    }
+                });
             }
-            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
-                self.do_redo();
-            }
-            // The right-hand group only gets its own corner when there is room for it.
-            // (A wrapping row reports its full width as available, so measure from the cursor.)
-            if ui.max_rect().right() - ui.cursor().left() > 300.0 {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.save_group(ui, true));
-            } else {
-                ui.separator();
-                self.save_group(ui, false);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.save_group(ui, unsaved));
         });
     }
 
-    /// Save, Export and the theme toggle. `reversed` for a right-to-left layout.
-    fn save_group(&mut self, ui: &mut egui::Ui, reversed: bool) {
-        let mut order = [0, 1, 2];
-        if reversed {
-            order.reverse();
+    /// The right end of the bar, laid out right to left: settings, Save, Export, the unsaved
+    /// note, then redo and undo.
+    fn save_group(&mut self, ui: &mut egui::Ui, unsaved: bool) {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad").clicked() {
+            self.settings_open = !self.settings_open;
         }
-        for i in order {
-            match i {
-                0 => {
-                    if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).on_hover_text("Ctrl+S").clicked() {
-                        self.save(false, Pending::None);
-                    }
-                }
-                1 => {
-                    ui.menu_button("Export", |ui| self.export_menu(ui));
-                }
-                _ => {
-                    if ui.button("Settings").on_hover_text("Theme (light or dark), grid, touchpad").clicked() {
-                        self.settings_open = !self.settings_open;
-                    }
-                }
-            }
+        if ui.add(primary_button(ui, "Save")).on_hover_text("Ctrl+S").clicked() {
+            self.save(false, Pending::None);
+        }
+        ui.menu_button(RichText::new("Export").size(14.0), |ui| self.export_menu(ui));
+        if unsaved {
+            ui.add_space(8.0);
+            ui.label(RichText::new("Unsaved changes").size(13.0).color(muted(self.dark)));
+            ui.add_space(8.0);
+        }
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), "Redo (Ctrl+Y)").clicked() {
+            self.do_redo();
+        }
+        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), "Undo (Ctrl+Z)").clicked() {
+            self.do_undo();
         }
     }
 
@@ -1376,53 +1381,63 @@ impl App {
         }
     }
 
+    /// What is open on the left, the zoom on the right.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let grey = muted(self.dark);
         ui.horizontal_centered(|ui| {
-            let hint = match &self.tool {
-                Tool::Select => "Click to select · drag to move · drag the blue dot to connect · double-click to rename".to_string(),
-                Tool::Place(e) => format!("Click the canvas to place a {} · Shift keeps the tool · Esc cancels", self.cat.spec(e).label),
-                Tool::Connect(e) => format!("Drag from one shape to another to draw a {} · Esc cancels", self.cat.spec(e).label),
-            };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(d) = self.diagram() {
-                    ui.label(RichText::new(format!("{} shapes · {} connectors", d.nodes.len(), d.edges.len())).small().weak());
-                    ui.separator();
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.spacing_mut().button_padding = vec2(7.0, 2.0);
+                let text = |ui: &mut egui::Ui, label: String, tip: &str| ui.add(egui::Button::new(RichText::new(label).size(12.5).color(grey)).frame_when_inactive(false)).on_hover_text(tip).clicked();
+                if text(ui, "Fit".into(), "Fit diagram (Ctrl 1)") {
+                    self.fit_view();
                 }
-                ui.add(egui::Label::new(RichText::new(&self.status).small()).truncate());
-                ui.separator();
-                // Whatever room is left goes to the hint, cut short on small windows.
+                if text(ui, "+".into(), "Zoom in (Ctrl +)") {
+                    self.zoom_step(true);
+                }
+                let (pan, zoom) = self.view_state();
+                if text(ui, format!("{}%", (zoom * 100.0) as i32), "Actual size (Ctrl 0)") {
+                    self.set_view_state(pan, 1.0);
+                }
+                if text(ui, "−".into(), "Zoom out (Ctrl -)") {
+                    self.zoom_step(false);
+                }
+                ui.add_space(12.0);
+                // Whatever room is left goes to the summary, cut short on small windows.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(hint).small().weak()).truncate());
+                    let mut line = match self.diagram() {
+                        Some(d) => format!("{} · {} shapes · {} connectors", kind_sentence(&d.kind), d.nodes.len(), d.edges.len()),
+                        None => "No diagram open".to_string(),
+                    };
+                    // While a shape or connector is being placed, say how to finish.
+                    match &self.tool {
+                        Tool::Select => {}
+                        Tool::Place(e) => line += &format!("  ·  Click the canvas to place a {} · Shift keeps the tool · Esc cancels", self.cat.spec(e).label),
+                        Tool::Connect(e) => line += &format!("  ·  Drag from one shape to another to draw a {} · Esc cancels", self.cat.spec(e).label),
+                    }
+                    ui.add(egui::Label::new(RichText::new(line).size(12.5).color(grey)).truncate());
                 });
             });
         });
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        // The brand heads the sidebar, as in the cards design.
+        ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {
-            let (logo, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-            paint_logo(ui.painter(), logo);
-            ui.label(RichText::new("VisualCraft").strong().size(17.0).color(ACCENT));
-        });
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
+            ui.add_space(8.0);
             section(ui, "Diagrams");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("+ New").on_hover_text("Ctrl+N").clicked() {
+                if icon_button(ui, Icon::Plus, true, "New diagram (Ctrl+N)").clicked() {
                     self.open_new_diagram();
                 }
             });
         });
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         let mut select = None;
         let mut action: Option<(&str, usize)> = None;
         egui::ScrollArea::vertical().id_salt("diagrams").max_height(ui.available_height() * 0.3).show(ui, |ui| {
             for (i, d) in self.project.diagrams.iter().enumerate() {
-                let fam = self.cat.diagram(&d.kind).map(|t| t.family.as_str()).unwrap_or("");
-                let r = list_row(ui, i == self.current, fam, &d.kind, &d.name).on_hover_text(&d.kind);
+                let r = list_row(ui, i == self.current, &d.kind, &d.name).on_hover_text(&d.kind);
                 if r.clicked() {
                     select = Some(i);
                 }
@@ -1445,7 +1460,10 @@ impl App {
                 });
             }
             if self.project.diagrams.is_empty() {
-                ui.label(RichText::new("No diagrams yet").weak());
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("No diagrams yet").weak());
+                });
             }
         });
         if let Some(i) = select {
@@ -1474,12 +1492,21 @@ impl App {
             _ => {}
         }
 
+        ui.add_space(8.0);
         ui.separator();
-        section(ui, "Shapes");
-        ui.add(egui::TextEdit::singleline(&mut self.palette_query).hint_text("Search shapes").desired_width(f32::INFINITY));
-        ui.add_space(4.0);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            section(ui, "Shapes");
+        });
+        ui.add_space(6.0);
+        ui.add(field(&mut self.palette_query).hint_text("Search shapes"));
+        ui.add_space(8.0);
         let Some(kind) = self.diagram().map(|d| d.kind.clone()) else {
-            ui.label(RichText::new("Create a diagram to start drawing").weak());
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Create a diagram to start drawing").weak());
+            });
             return;
         };
         let q = self.palette_query.to_lowercase();
@@ -1493,23 +1520,30 @@ impl App {
             others.sort();
             others.dedup();
         }
-        let pal = self.palette();
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt("palette").show(ui, |ui| {
             let (nodes, edges): (Vec<String>, Vec<String>) = mine.iter().cloned().partition(|e| !self.cat.spec(e).is_edge());
-            for (title, group) in [("Shapes", nodes), ("Connectors", edges), ("Other diagram types", others.clone())] {
+            for (title, group) in [("", nodes), ("Connectors", edges), ("Other diagram types", others.clone())] {
                 if group.is_empty() {
                     continue;
                 }
-                ui.label(RichText::new(title).small().weak());
-                ui.add_space(2.0);
-                if let Some(e) = self.palette_tiles(ui, &group, &pal) {
+                if !title.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        section(ui, title);
+                    });
+                    ui.add_space(4.0);
+                }
+                if let Some(e) = self.palette_tiles(ui, &group) {
                     pick = Some(e);
                 }
                 ui.add_space(8.0);
             }
             if mine.is_empty() && others.is_empty() {
-                ui.label(RichText::new("No shapes match").weak());
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("No shapes match").weak());
+                });
             }
         });
         if let Some(e) = pick {
@@ -1525,48 +1559,50 @@ impl App {
         }
     }
 
-    /// Shapes as a grid of small tiles: a preview with its name underneath. Returns a click.
-    fn palette_tiles(&self, ui: &mut egui::Ui, elems: &[String], pal: &Palette) -> Option<String> {
-        const TILE: Vec2 = vec2(68.0, 60.0);
-        let per_row = ((ui.available_width() + 4.0) / (TILE.x + 4.0)).floor().max(1.0) as usize;
-        let tile_w = (ui.available_width() - 4.0 * (per_row as f32 - 1.0)) / per_row as f32;
+    /// Shapes three to a row: a small outline picture with its name underneath. Returns a click.
+    fn palette_tiles(&self, ui: &mut egui::Ui, elems: &[String]) -> Option<String> {
+        const PER_ROW: usize = 3;
+        const TILE_H: f32 = 56.0;
+        let dark = self.dark;
+        let tile_w = (ui.available_width() / PER_ROW as f32).floor();
         let mut pick = None;
-        for row in elems.chunks(per_row) {
+        for row in elems.chunks(PER_ROW) {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 0.0;
                 for e in row {
                     let spec = self.cat.spec(e);
                     let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE.y), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE_H), Sense::click());
                     let v = ui.visuals();
-                    let (bg, border) = if active {
-                        (ACCENT.gamma_multiply(0.16), ACCENT)
+                    let bg = if active {
+                        row_fill(dark)
                     } else if resp.hovered() {
-                        (v.widgets.hovered.weak_bg_fill, v.widgets.hovered.bg_stroke.color)
+                        v.widgets.hovered.weak_bg_fill
                     } else {
-                        (Color32::TRANSPARENT, Color32::TRANSPARENT)
+                        panel_fill(dark)
                     };
-                    ui.painter().rect(rect, CornerRadius::same(8), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-                    let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 21.0), vec2((tile_w - 20.0).min(40.0), 24.0));
-                    paint_icon(ui.painter(), &spec, icon, pal);
-                    let label = ui.painter().layout(spec.label.clone(), FontId::proportional(10.5), v.text_color(), rect.width() - 6.0);
+                    ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(6), bg);
+                    let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(28.0, 20.0));
+                    let line = if active { ACCENT } else { icon_ink(dark) };
+                    paint_icon(ui.painter(), &spec, icon, &Palette::light(), Some((line, bg)));
+                    let font = FontId::proportional(11.0);
+                    let colour = if active { v.strong_text_color() } else { v.text_color() };
+                    // Narrower than the tile, to leave room for the "…" of a name cut short.
+                    let label = ui.painter().layout(spec.label.clone(), font.clone(), colour, rect.width() - 16.0);
                     let first = label.rows.first().map(|r| r.text()).unwrap_or_default();
                     let shown = if label.rows.len() > 1 { format!("{}…", first.trim_end()) } else { spec.label.clone() };
-                    ui.painter().text(pos2(rect.center().x, rect.bottom() - 11.0), Align2::CENTER_CENTER, shown, FontId::proportional(10.5), v.text_color());
+                    ui.painter().text(pos2(rect.center().x, rect.bottom() - 13.0), Align2::CENTER_CENTER, shown, font, colour);
                     if resp.on_hover_text(&spec.label).clicked() {
                         pick = Some(e.clone());
                     }
                 }
             });
-            ui.add_space(4.0);
         }
         pick
     }
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        section(ui, "Properties");
-        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
         egui::ScrollArea::vertical().show(ui, |ui| {
             let Some(d) = self.diagram() else {
                 ui.label(RichText::new("No diagram open").weak());
@@ -1575,6 +1611,8 @@ impl App {
             let sel = self.sel.clone();
             let node_sel: Vec<u64> = sel.iter().copied().filter(|id| d.node(*id).is_some()).collect();
             let edge_sel: Vec<u64> = sel.iter().copied().filter(|id| d.edges.iter().any(|e| e.id == *id)).collect();
+            // What is selected comes first; the diagram's own settings are always underneath.
+            let mut selection = true;
             if sel.len() == 1 && node_sel.len() == 1 {
                 self.node_properties(ui, node_sel[0]);
             } else if sel.len() == 1 && edge_sel.len() == 1 {
@@ -1582,15 +1620,21 @@ impl App {
             } else if sel.len() > 1 {
                 self.multi_properties(ui, sel.len());
             } else {
-                self.diagram_properties(ui);
+                selection = false;
             }
+            if selection {
+                ui.add_space(14.0);
+                ui.separator();
+                ui.add_space(12.0);
+            }
+            self.diagram_properties(ui, !selection);
+            ui.add_space(12.0);
         });
     }
 
     fn multi_properties(&mut self, ui: &mut egui::Ui, count: usize) {
-        ui.label(format!("{count} items selected"));
-        ui.add_space(8.0);
-        ui.label(RichText::new("Align").small().weak());
+        props_header(ui, "Selection", count);
+        field_label(ui, "Align");
         egui::Grid::new("align").num_columns(3).show(ui, |ui| {
             let buttons = [("Left", "left"), ("Centre", "center"), ("Right", "right"), ("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")];
             for (i, (label, how)) in buttons.iter().enumerate() {
@@ -1602,7 +1646,7 @@ impl App {
                 }
             }
         });
-        ui.add_space(6.0);
+        field_label(ui, "Size");
         ui.horizontal(|ui| {
             if ui.button("Same width").clicked() {
                 self.align("width");
@@ -1611,6 +1655,7 @@ impl App {
                 self.align("height");
             }
         });
+        field_label(ui, "Spacing");
         ui.horizontal(|ui| {
             if ui.button("Space across").clicked() {
                 self.align("hspace");
@@ -1625,26 +1670,25 @@ impl App {
         }
     }
 
-    fn diagram_properties(&mut self, ui: &mut egui::Ui) {
+    /// The DIAGRAM section: its connector style and the grid. With nothing selected (`full`) it
+    /// also holds the diagram's and the project's names.
+    fn diagram_properties(&mut self, ui: &mut egui::Ui, full: bool) {
         let idx = self.current;
-        let kind = self.project.diagrams[idx].kind.clone();
-        let fam = self.cat.diagram(&kind).map(|t| t.family.clone()).unwrap_or_default();
-        ui.label(RichText::new(&kind).strong());
-        ui.label(RichText::new(fam).small().weak());
-        ui.add_space(8.0);
-        ui.label("Diagram name");
-        let mut name = self.project.diagrams[idx].name.clone();
-        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
-        self.text_changed(r, |app| app.project.diagrams[idx].name = name);
-        ui.add_space(6.0);
-        ui.label("Project name");
-        let mut pname = self.project.name.clone();
-        let r = ui.add(egui::TextEdit::singleline(&mut pname).desired_width(f32::INFINITY));
-        self.text_changed(r, |app| app.project.name = pname);
-        ui.add_space(6.0);
-        ui.label("Connectors");
+        section(ui, "Diagram");
+        ui.add_space(4.0);
+        if full {
+            field_label(ui, "Name");
+            let mut name = self.project.diagrams[idx].name.clone();
+            let r = ui.add(field(&mut name));
+            self.text_changed(r, |app| app.project.diagrams[idx].name = name);
+            field_label(ui, "Project");
+            let mut pname = self.project.name.clone();
+            let r = ui.add(field(&mut pname));
+            self.text_changed(r, |app| app.project.name = pname);
+        }
+        field_label(ui, "Connectors");
         let mut style = self.project.diagrams[idx].connectors;
-        egui::ComboBox::from_id_salt(("connectors", idx)).selected_text(style.label()).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("connectors", idx)).selected_text(style.label()).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
             for s in model::ConnectorStyle::ALL {
                 ui.selectable_value(&mut style, s, s.label());
             }
@@ -1653,20 +1697,9 @@ impl App {
             self.checkpoint();
             self.project.diagrams[idx].connectors = style;
         }
-        ui.add_space(12.0);
-        let d = &self.project.diagrams[idx];
-        ui.label(RichText::new(format!("{} shapes, {} connectors", d.nodes.len(), d.edges.len())).weak());
-        ui.add_space(12.0);
-        ui.label(RichText::new("Tips").small().strong().weak());
-        for tip in [
-            "Pick a shape on the left, then click the canvas.",
-            "Select a shape and drag its blue dot onto another shape to connect them.",
-            "Double-click a shape to rename it.",
-            "Scroll to pan; pinch or Ctrl+scroll to zoom.",
-            "Arrange > Tidy up layout sorts shapes into layers.",
-        ] {
-            ui.label(RichText::new(format!("• {tip}")).small());
-        }
+        ui.add_space(10.0);
+        check(ui, &mut self.show_grid, "Show grid");
+        check(ui, &mut self.snap, "Snap to grid");
     }
 
     /// Applies a text edit, remembering the project once per editing session for undo.
@@ -1730,15 +1763,15 @@ impl App {
                 keys.push(k.clone());
             }
         }
-        egui::CollapsingHeader::new(RichText::new("Details").strong()).id_salt(("details", id)).default_open(true).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("Details").size(13.0)).id_salt(("details", id)).default_open(true).show(ui, |ui| {
             for key in &keys {
-                ui.label(RichText::new(key).small().weak());
+                field_label(ui, key);
                 let current = node.prop(key).to_string();
                 let kind = template.iter().find(|(k, _)| k == key).map(|(_, kind)| kind);
                 let k = key.clone();
                 if let Some(DetailKind::Choice(options)) = kind {
                     let mut chosen = current.clone();
-                    egui::ComboBox::from_id_salt(("detail", id, key.as_str())).selected_text(if chosen.is_empty() { "—" } else { chosen.as_str() }).width(ui.available_width()).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt(("detail", id, key.as_str())).selected_text(if chosen.is_empty() { "—" } else { chosen.as_str() }).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
                         ui.selectable_value(&mut chosen, String::new(), "—");
                         for o in options.iter() {
                             ui.selectable_value(&mut chosen, o.to_string(), *o);
@@ -1757,15 +1790,16 @@ impl App {
                 let mut v = current;
                 let long = matches!(kind, Some(DetailKind::Lines)) || v.contains('\n');
                 let edit = if long { egui::TextEdit::multiline(&mut v).desired_rows(2) } else { egui::TextEdit::singleline(&mut v) };
-                let r = ui.add(edit.desired_width(f32::INFINITY).id_salt(("detail", id, key.as_str())));
+                let r = ui.add(edit.desired_width(f32::INFINITY).margin(FIELD_MARGIN).id_salt(("detail", id, key.as_str())));
                 self.text_changed(r, |app| app.update_node(id, |n| n.set_prop(&k, v)));
             }
             // Button first, right to left, so the box only takes the room left over (a fixed guess
             // made the row overflow, and the panel grew by a little every frame).
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(6.0);
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let key = self.new_detail.trim().to_string();
                 let add = ui.add_enabled(!key.is_empty(), egui::Button::new("Add")).clicked();
-                let r = ui.add(egui::TextEdit::singleline(&mut self.new_detail).hint_text("New detail name").desired_width(ui.available_width()));
+                let r = ui.add(egui::TextEdit::singleline(&mut self.new_detail).hint_text("New detail name").margin(FIELD_MARGIN).desired_width(ui.available_width()));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 let key = self.new_detail.trim().to_string();
                 if (add || enter) && !key.is_empty() && !keys.contains(&key) {
@@ -1781,31 +1815,20 @@ impl App {
     fn node_properties(&mut self, ui: &mut egui::Ui, id: u64) {
         let Some(node) = self.diagram().and_then(|d| d.node(id)).cloned() else { return };
         let spec = self.cat.spec(&node.elem);
-        let pal = self.palette();
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(40.0, 28.0), Sense::hover());
-            paint_icon(ui.painter(), &spec, rect, &pal);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(&spec.label).strong());
-                ui.label(RichText::new(&spec.id).small().weak());
-            });
-        });
-        ui.add_space(8.0);
-        ui.label("Name");
+        props_header(ui, &spec.label, 1);
+        field_label(ui, "Name");
         let mut name = node.name.clone();
-        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
+        let r = ui.add(field(&mut name));
         self.text_changed(r, |app| app.update_node(id, |n| n.name = name));
-        ui.add_space(4.0);
-        ui.label("Stereotype");
+        field_label(ui, "Stereotype");
         let mut st = node.stereotype.clone();
         let hint = spec.keyword.clone().unwrap_or_else(|| "e.g. entity".into());
-        let r = ui.add(egui::TextEdit::singleline(&mut st).hint_text(hint).desired_width(f32::INFINITY));
+        let r = ui.add(field(&mut st).hint_text(hint));
         self.text_changed(r, |app| app.update_node(id, |n| n.stereotype = st));
-        ui.add_space(4.0);
         let classifier = spec.shape() == Shape::Classifier;
-        ui.label(if classifier { "Compartments (a line with -- starts the next one)" } else { "Text" });
+        field_label(ui, if classifier { "Compartments (a line with -- starts the next one)" } else { "Text" });
         let mut body = node.body.clone();
-        let r = ui.add(egui::TextEdit::multiline(&mut body).code_editor().desired_rows(if classifier { 6 } else { 3 }).desired_width(f32::INFINITY));
+        let r = ui.add(egui::TextEdit::multiline(&mut body).code_editor().margin(FIELD_MARGIN).desired_rows(if classifier { 6 } else { 3 }).desired_width(f32::INFINITY));
         let body_spec = spec.clone();
         self.text_changed(r, |app| {
             app.update_node(id, |n| {
@@ -1816,15 +1839,14 @@ impl App {
                 }
             })
         });
-        ui.add_space(4.0);
-        ui.label("Description");
+        field_label(ui, "Description");
         let mut doc = node.doc.clone();
-        let r = ui.add(egui::TextEdit::multiline(&mut doc).desired_rows(3).desired_width(f32::INFINITY));
+        let r = ui.add(egui::TextEdit::multiline(&mut doc).margin(FIELD_MARGIN).desired_rows(3).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.update_node(id, |n| n.doc = doc));
         ui.add_space(8.0);
         self.node_details(ui, &node);
+        field_label(ui, "Fill");
         ui.horizontal(|ui| {
-            ui.label("Fill");
             let mut c = render::node_fill(&node, &spec);
             let r = egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::OnlyBlend);
             if r.clicked() {
@@ -1839,13 +1861,13 @@ impl App {
                 self.update_node(id, |n| n.fill = None);
             }
         });
-        ui.add_space(6.0);
+        field_label(ui, "Position and size");
         let mut r = node.rect;
         let mut changed = false;
         let mut started = false;
         egui::Grid::new("geom").num_columns(4).show(ui, |ui| {
             for (i, label) in ["X", "Y", "W", "H"].iter().enumerate() {
-                ui.label(*label);
+                ui.label(RichText::new(*label).size(12.0).weak());
                 let range = if i >= 2 { 6.0..=5000.0 } else { -100000.0..=100000.0 };
                 let resp = ui.add(egui::DragValue::new(&mut r[i]).speed(1.0).range(range));
                 changed |= resp.changed();
@@ -1878,16 +1900,19 @@ impl App {
     fn edge_properties(&mut self, ui: &mut egui::Ui, id: u64) {
         let Some(edge) = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == id)).cloned() else { return };
         let spec = self.cat.spec(&edge.elem);
-        ui.label(RichText::new(&spec.label).strong());
-        ui.label(RichText::new("Connector").small().weak());
-        ui.add_space(8.0);
+        props_header(ui, &spec.label, 1);
+        field_label(ui, "Name");
+        let mut name = edge.name.clone();
+        let r = ui.add(field(&mut name));
+        self.text_changed(r, |app| app.update_edge(id, |e| e.name = name));
+        field_label(ui, "Type");
         let kind = self.diagram().map(|d| d.kind.clone()).unwrap_or_default();
         let mut choices: Vec<String> = self.cat.diagram(&kind).map(|d| d.elements.iter().filter(|e| self.cat.spec(e).is_edge()).cloned().collect()).unwrap_or_default();
         if !choices.contains(&edge.elem) {
             choices.insert(0, edge.elem.clone());
         }
         let mut chosen = edge.elem.clone();
-        egui::ComboBox::from_label("Type").selected_text(&spec.label).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("edge-type", id)).selected_text(&spec.label).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
             for c in &choices {
                 ui.selectable_value(&mut chosen, c.clone(), self.cat.spec(c).label);
             }
@@ -1896,35 +1921,33 @@ impl App {
             self.checkpoint();
             self.update_edge(id, |e| e.elem = chosen);
         }
-        ui.add_space(4.0);
-        for (label, field) in [("Name", 0), ("Source end (role / multiplicity)", 1), ("Target end (role / multiplicity)", 2)] {
-            ui.label(label);
-            let mut v = match field {
-                0 => edge.name.clone(),
-                1 => edge.from_label.clone(),
-                _ => edge.to_label.clone(),
-            };
-            let r = ui.add(egui::TextEdit::singleline(&mut v).desired_width(f32::INFINITY));
-            self.text_changed(r, |app| {
-                app.update_edge(id, |e| match field {
-                    0 => e.name = v,
-                    1 => e.from_label = v,
-                    _ => e.to_label = v,
-                })
-            });
-            ui.add_space(4.0);
-        }
-        ui.label("Description");
-        let mut doc = edge.doc.clone();
-        let r = ui.add(egui::TextEdit::multiline(&mut doc).desired_rows(3).desired_width(f32::INFINITY));
-        self.text_changed(r, |app| app.update_edge(id, |e| e.doc = doc));
+        // The shapes it joins, side by side.
+        let end_name = |n: u64| self.diagram().and_then(|d| d.node(n)).map(|n| if n.name.trim().is_empty() { self.cat.spec(&n.elem).label } else { n.name.clone() }).unwrap_or_default();
+        let (from, to) = (end_name(edge.from), end_name(edge.to));
         ui.add_space(6.0);
+        ui.columns(2, |cols| {
+            for (col, (label, name)) in cols.iter_mut().zip([("From", from), ("To", to)]) {
+                col.spacing_mut().item_spacing.y = 4.0;
+                col.label(RichText::new(label).size(12.0).weak());
+                read_only(col, &name);
+            }
+        });
+        for (label, slot) in [("Source end (role / multiplicity)", 1), ("Target end (role / multiplicity)", 2)] {
+            field_label(ui, label);
+            let mut v = if slot == 1 { edge.from_label.clone() } else { edge.to_label.clone() };
+            let r = ui.add(field(&mut v));
+            self.text_changed(r, |app| app.update_edge(id, |e| if slot == 1 { e.from_label = v } else { e.to_label = v }));
+        }
+        field_label(ui, "Description");
+        let mut doc = edge.doc.clone();
+        let r = ui.add(egui::TextEdit::multiline(&mut doc).margin(FIELD_MARGIN).desired_rows(3).desired_width(f32::INFINITY));
+        self.text_changed(r, |app| app.update_edge(id, |e| e.doc = doc));
         // Like the original's per-connector menu: "Follow Diagram" first, then the five styles.
-        ui.label("Style");
+        field_label(ui, "Style");
         let current = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == id)).and_then(|e| e.style);
         let mut style = current;
         let name = |s: Option<model::ConnectorStyle>| s.map_or("Follow Diagram", |s| s.label());
-        egui::ComboBox::from_id_salt(("edge-style", id)).selected_text(name(style)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("edge-style", id)).selected_text(name(style)).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
             ui.selectable_value(&mut style, None, name(None));
             for s in model::ConnectorStyle::ALL {
                 ui.selectable_value(&mut style, Some(s), s.label());
@@ -1956,7 +1979,7 @@ impl App {
         self.canvas_rect = resp.rect;
         let rect = resp.rect;
         let Some(id) = self.diagram().map(|d| d.id) else {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "Create a diagram with + New", FontId::proportional(18.0), Color32::GRAY);
+            painter.text(rect.center(), Align2::CENTER_CENTER, "Create a diagram with +", FontId::proportional(18.0), Color32::GRAY);
             return;
         };
         let resized = matches!(self.auto_fit, Some((d, size)) if d == id && size != rect.size());
@@ -2016,31 +2039,49 @@ impl App {
         self.details_tooltip(&resp);
         resp.context_menu(|ui| self.context_menu(ui));
         if !self.hide_selection {
-            self.zoom_controls(ui, rect);
+            self.toast(ui, rect);
         }
     }
 
-    /// A small floating zoom bar in the canvas corner.
-    fn zoom_controls(&mut self, ui: &mut egui::Ui, canvas: Rect) {
-        let size = vec2(150.0, 34.0);
-        egui::Area::new(egui::Id::unique("zoom-bar"))
-            .fixed_pos(canvas.right_bottom() - size - vec2(12.0, 12.0))
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).inner_margin(4).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.small_button(" - ").on_hover_text("Zoom out (Ctrl -)").clicked() {
-                            self.zoom_step(false);
-                        }
-                        let (_, zoom) = self.view_state();
-                        if ui.small_button(format!("{}%", (zoom * 100.0) as i32)).on_hover_text("Fit diagram (Ctrl 1)").clicked() {
-                            self.fit_view();
-                        }
-                        if ui.small_button(" + ").on_hover_text("Zoom in (Ctrl +)").clicked() {
-                            self.zoom_step(true);
-                        }
+    /// The latest message, as a dark toast in the canvas corner. It goes when dismissed, and by
+    /// itself after a few seconds.
+    fn toast(&mut self, ui: &mut egui::Ui, canvas: Rect) {
+        if self.status.is_empty() {
+            return;
+        }
+        let left = TOAST_SECS - (ui.input(|i| i.time) - self.toast_at) as f32;
+        if left <= 0.0 {
+            self.status.clear();
+            self.toast.clear();
+            return;
+        }
+        // The last half second fades out.
+        let fade = (left / 0.5).min(1.0);
+        if fade < 1.0 {
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(left - 0.5));
+        }
+        let dark = self.dark;
+        let mut dismiss = false;
+        egui::Area::new(egui::Id::unique("toast")).pivot(Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(14.0, -14.0)).show(ui.ctx(), |ui| {
+            ui.set_opacity(fade);
+            let (fill, chip) = if dark { (Color32::from_rgb(38, 43, 53), Color32::from_rgb(62, 68, 82)) } else { (Color32::from_rgb(24, 29, 39), Color32::from_rgb(55, 62, 76)) };
+            egui::Frame::new().fill(fill).corner_radius(8).inner_margin(egui::Margin { left: 14, right: 8, top: 7, bottom: 7 }).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    ui.scope(|ui| {
+                        ui.set_max_width((canvas.width() - 150.0).clamp(80.0, 560.0));
+                        ui.add(egui::Label::new(RichText::new(&self.status).size(13.5).color(Color32::WHITE)).truncate());
                     });
+                    dismiss = ui.add(egui::Button::new(RichText::new("Dismiss").size(13.0).color(Color32::WHITE)).fill(chip).stroke(Stroke::NONE)).clicked();
                 });
             });
+        });
+        if dismiss {
+            self.status.clear();
+            self.toast.clear();
+        }
     }
 
     fn paint_grid(&self, painter: &egui::Painter, rect: Rect) {
@@ -2052,7 +2093,7 @@ impl App {
         while step < 12.0 {
             step *= 2.0;
         }
-        let col = if self.dark { Color32::from_rgb(40, 52, 72) } else { Color32::from_rgb(214, 222, 233) };
+        let col = if self.dark { Color32::from_rgb(52, 58, 70) } else { Color32::from_rgb(203, 208, 216) };
         let o = view.origin + view.pan;
         let x0 = rect.left() + (o.x - rect.left()).rem_euclid(step);
         let y0 = rect.top() + (o.y - rect.top()).rem_euclid(step);
@@ -2320,30 +2361,47 @@ impl App {
         let sel_stroke = Stroke::new(1.6, ACCENT);
         for id in &self.sel {
             if let Some(n) = d.node(*id) {
-                let r = view.rect_to_screen(n.rect()).expand(3.0);
-                painter.rect_stroke(r, CornerRadius::same(4), sel_stroke, StrokeKind::Outside);
+                let r = view.rect_to_screen(n.rect());
+                painter.rect_stroke(r, CornerRadius::ZERO, sel_stroke, StrokeKind::Outside);
                 if self.sel.len() == 1 {
                     for h in handles(n.rect()) {
-                        let hr = Rect::from_center_size(view.to_screen(h), vec2(8.0, 8.0));
-                        painter.rect_filled(hr, CornerRadius::same(2), Color32::WHITE);
-                        painter.rect_stroke(hr, CornerRadius::same(2), sel_stroke, StrokeKind::Middle);
+                        square_handle(painter, view.to_screen(h), self.dark);
                     }
                     let c = view.to_screen(connector_handle(n.rect()));
                     painter.circle_filled(c, 6.0, ACCENT);
-                    painter.circle_stroke(c, 6.0, Stroke::new(2.0, Color32::WHITE));
+                    painter.circle_stroke(c, 6.0, Stroke::new(2.0, canvas_fill(self.dark)));
                 }
             } else if let Some(e) = d.edges.iter().find(|e| e.id == *id) {
+                // The connector again in teal, a little heavier, its texts teal and bold (drawn
+                // twice, half a pixel apart: the font has one weight).
+                let pal = self.palette();
+                let mut items = vec![];
+                render::edge_items(d, e, &self.cat, &pal, &mut items);
+                for it in &mut items {
+                    match it {
+                        render::Item::Poly { fill, stroke, .. } => {
+                            if *fill == Some(pal.ink) {
+                                *fill = Some(ACCENT);
+                            }
+                            if let Some(s) = stroke {
+                                s.0 += 0.5;
+                                s.1 = ACCENT;
+                            }
+                        }
+                        render::Item::Text { color, .. } => *color = ACCENT,
+                    }
+                }
+                render::paint(painter, &items, &view);
+                items.retain(|i| matches!(i, render::Item::Text { .. }));
+                render::paint(painter, &items, &View { origin: view.origin + vec2(0.5, 0.0), pan: view.pan, zoom: view.zoom });
                 if let Some(path) = render::edge_path(d, e, &self.cat) {
-                    let pts: Vec<Pos2> = path.iter().map(|p| view.to_screen(*p)).collect();
-                    painter.add(egui::Shape::line(pts.clone(), Stroke::new(6.0, ACCENT.gamma_multiply(0.3))));
-                    for p in [pts[0], pts[pts.len() - 1]] {
-                        painter.circle_filled(p, 4.0, ACCENT);
+                    for p in [path[0], path[path.len() - 1]] {
+                        square_handle(painter, view.to_screen(p), self.dark);
                     }
                 }
                 // Moved texts show which connector they still belong to.
                 for l in render::edge_labels(d, e, &self.cat) {
                     let r = view.rect_to_screen(l.rect());
-                    painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, ACCENT.gamma_multiply(0.6)), StrokeKind::Outside);
                     if e.label_offsets[l.slot] != [0.0, 0.0] {
                         let home = view.to_screen(l.home);
                         let to = r.expand(2.0).clamp(home);
@@ -2368,7 +2426,7 @@ impl App {
                     painter.extend(egui::Shape::dashed_line(&[view.to_screen(a), p], Stroke::new(2.0, ACCENT), 6.0, 4.0));
                     painter.circle_filled(p, 5.0, ACCENT);
                     if let Some(tn) = self.drop_target(view.to_diagram(p)).and_then(|t| d.node(t)) {
-                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(4), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(2), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
                     }
                 }
             }
@@ -2377,7 +2435,7 @@ impl App {
                     let a = view.to_screen(n.rect().center());
                     painter.extend(egui::Shape::dashed_line(&[a, p], Stroke::new(2.0, ACCENT), 6.0, 4.0));
                     if let Some(tn) = self.drop_target(view.to_diagram(p)).and_then(|t| d.node(t)) {
-                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(4), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(2), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
                     }
                 }
             }
@@ -2386,7 +2444,7 @@ impl App {
         if let (Tool::Place(elem), Some(p), true) = (&self.tool, pointer, resp.hovered()) {
             let spec = self.cat.spec(elem);
             let r = Rect::from_center_size(p, spec.size * view.zoom);
-            painter.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.5, ACCENT.gamma_multiply(0.7)), StrokeKind::Middle);
+            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.5, ACCENT.gamma_multiply(0.7)), StrokeKind::Middle);
             painter.text(r.center(), Align2::CENTER_CENTER, &spec.label, FontId::proportional(12.0), ACCENT);
         }
     }
@@ -2513,7 +2571,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     for f in &self.cat.families {
                         let on = nd.query.is_empty() && &nd.family == f;
-                        if ui.add(egui::Button::selectable(on, RichText::new(f).color(if on { Color32::WHITE } else { ui.visuals().text_color() })).corner_radius(CornerRadius::same(12))).clicked() {
+                        if ui.add(egui::Button::selectable(on, f.as_str())).clicked() {
                             nd.family = f.clone();
                             nd.query.clear();
                         }
@@ -2532,12 +2590,12 @@ impl App {
                         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
                         let v = ui.visuals();
                         let bg = if selected { ACCENT.gamma_multiply(0.14) } else if r.hovered() { v.widgets.hovered.weak_bg_fill } else { Color32::TRANSPARENT };
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+                        ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
                         // Preview: the diagram type's first shape, on a soft tile.
                         let tile = Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(48.0, 40.0));
-                        ui.painter().rect_filled(tile, CornerRadius::same(8), family_colour(&d.family).gamma_multiply(0.15));
+                        ui.painter().rect_filled(tile, CornerRadius::same(6), family_colour(&d.family).gamma_multiply(0.15));
                         if let Some(first) = d.elements.iter().find(|e| !self.cat.spec(e).is_edge()) {
-                            paint_icon(ui.painter(), &self.cat.spec(first), tile.shrink2(vec2(8.0, 9.0)), &pal);
+                            paint_icon(ui.painter(), &self.cat.spec(first), tile.shrink2(vec2(8.0, 9.0)), &pal, None);
                         }
                         let x = tile.right() + 12.0;
                         ui.painter().text(pos2(x, rect.top() + 18.0), Align2::LEFT_CENTER, &d.name, FontId::proportional(14.5), v.strong_text_color());
@@ -2568,7 +2626,7 @@ impl App {
                     let hint = picked.clone().unwrap_or_else(|| "Diagram name".into());
                     ui.add(egui::TextEdit::singleline(&mut nd.name).hint_text(hint).desired_width(300.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ok = ui.add_enabled(picked.is_some(), egui::Button::new(RichText::new("Create").color(Color32::WHITE)).fill(ACCENT));
+                        let ok = ui.add_enabled(picked.is_some(), primary_button(ui, "Create"));
                         if ok.clicked() {
                             create = picked.clone();
                         }
@@ -2627,7 +2685,7 @@ impl App {
             ui.label(format!("“{}” has changes that aren't saved yet.", self.project.name));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new("Save").color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                if ui.add(primary_button(ui, "Save")).clicked() {
                     choice = Some(0);
                 }
                 if ui.button("Don't save").clicked() {
@@ -2656,86 +2714,268 @@ impl App {
 // Free helpers
 // ---------------------------------------------------------------------------
 
-/// The soft grey the cards float on.
-fn backdrop(dark: bool) -> Color32 {
+/// Panels: white, or a dark neutral.
+fn panel_fill(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(9, 12, 18)
-    } else {
-        Color32::from_rgb(238, 239, 242)
-    }
-}
-
-/// A card's fill: white (or slate in dark mode).
-fn card_fill(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(21, 26, 36)
+        Color32::from_rgb(22, 25, 31)
     } else {
         Color32::WHITE
     }
 }
 
-/// The hairline around cards, outlined buttons and the selected row.
-fn card_line(dark: bool) -> Color32 {
+/// The canvas behind the diagram: a very light grey.
+fn canvas_fill(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(44, 50, 64)
+        Color32::from_rgb(15, 17, 21)
     } else {
-        Color32::from_rgb(226, 228, 233)
+        Color32::from_rgb(246, 247, 249)
     }
 }
 
-/// A floating card: rounded, a hairline border and a faint shadow.
-fn card(dark: bool) -> egui::Frame {
-    egui::Frame::new()
-        .fill(card_fill(dark))
-        .stroke(Stroke::new(1.0, card_line(dark)))
-        .corner_radius(16)
-        .inner_margin(14)
-        .shadow(egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 70 } else { 10 }) })
+/// The hairline between panels and around fields and outlined buttons.
+fn hairline(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(45, 50, 60)
+    } else {
+        Color32::from_rgb(229, 231, 235)
+    }
 }
 
-/// A section heading: plain words in bold, as in the cards' design.
+/// The darkest text, and the fill of the Save button.
+fn ink(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(236, 238, 242)
+    } else {
+        Color32::from_rgb(17, 24, 39)
+    }
+}
+
+/// Secondary text: headers, labels above fields, the status line.
+fn muted(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(139, 147, 161)
+    } else {
+        Color32::from_rgb(107, 114, 128)
+    }
+}
+
+/// The strokes of the small pictures in the sidebar.
+fn icon_ink(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(186, 192, 204)
+    } else {
+        Color32::from_rgb(55, 65, 81)
+    }
+}
+
+/// The soft fill behind the open diagram's row and other chosen things.
+fn row_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(29, 48, 48)
+    } else {
+        Color32::from_rgb(228, 238, 236)
+    }
+}
+
+/// The padding inside text fields.
+const FIELD_MARGIN: Vec2 = vec2(8.0, 6.0);
+
+/// A section heading: small grey capitals, spaced out.
 fn section(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).strong().size(15.0).color(ui.visuals().strong_text_color()));
+    let grey = muted(ui.visuals().dark_mode);
+    ui.label(RichText::new(text.to_uppercase()).size(11.0).extra_letter_spacing(0.9).color(grey));
+}
+
+/// The top of the properties: what is selected, and how many.
+fn props_header(ui: &mut egui::Ui, what: &str, count: usize) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(format!("{count} selected")).size(12.0).weak());
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let grey = muted(ui.visuals().dark_mode);
+                ui.add(egui::Label::new(RichText::new(what.to_uppercase()).size(11.0).extra_letter_spacing(0.9).color(grey)).truncate());
+            });
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// The small grey name above a field.
+fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).size(12.0).weak());
+}
+
+/// A full-width, one-line text field.
+fn field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).desired_width(f32::INFINITY).margin(FIELD_MARGIN)
+}
+
+/// Text that can't be edited, in the same box as a field.
+fn read_only(ui: &mut egui::Ui, text: &str) {
+    let dark = ui.visuals().dark_mode;
+    egui::Frame::new().fill(ui.visuals().text_edit_bg_color()).stroke(Stroke::new(1.0, hairline(dark))).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(text).truncate()).on_hover_text(text);
+    });
+}
+
+/// The main action's button: near-black with white words (the other way round in dark mode).
+fn primary_button<'a>(ui: &egui::Ui, text: &'a str) -> egui::Button<'a> {
+    let dark = ui.visuals().dark_mode;
+    egui::Button::new(RichText::new(text).size(14.0).color(panel_fill(dark))).fill(ink(dark)).stroke(Stroke::NONE)
+}
+
+/// Words in a heavier weight. The font has one weight, so they are drawn twice, slightly apart.
+fn bold_label(ui: &mut egui::Ui, text: &str, size: f32, colour: Color32) {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(size), colour);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(0.5, 0.0), Sense::hover());
+    for dx in [0.0, 0.5] {
+        ui.painter().galley(rect.min + vec2(dx, 0.0), galley.clone(), colour);
+    }
+}
+
+/// A tick box: filled with a white tick when on.
+fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let colour = ui.visuals().text_color();
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), colour);
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(16.0 + 9.0 + galley.size().x, 24.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let b = Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(16.0, 16.0));
+    let p = ui.painter();
+    if *on {
+        p.rect_filled(b, CornerRadius::same(4), if dark { ACCENT } else { ink(false) });
+        let tick = vec![b.left_top() + vec2(4.0, 8.3), b.left_top() + vec2(6.9, 11.2), b.left_top() + vec2(12.0, 5.2)];
+        p.add(egui::Shape::line(tick, Stroke::new(1.7, Color32::WHITE)));
+    } else {
+        let line = if resp.hovered() { muted(dark) } else { ui.visuals().widgets.hovered.bg_stroke.color };
+        p.rect(b, CornerRadius::same(4), ui.visuals().text_edit_bg_color(), Stroke::new(1.0, line), StrokeKind::Inside);
+    }
+    p.galley(pos2(b.right() + 9.0, rect.center().y - galley.size().y / 2.0), galley, colour);
+    resp
+}
+
+/// The arrow of a drop-down: a thin chevron.
+fn chevron(ui: &egui::Ui, rect: Rect, visuals: &egui::style::WidgetVisuals, _open: bool) {
+    let c = rect.center();
+    let pts = vec![c + vec2(-3.5, -1.5), c + vec2(0.0, 2.0), c + vec2(3.5, -1.5)];
+    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.4, visuals.fg_stroke.color)));
+}
+
+/// A small square handle on a selected shape or at a selected connector's ends.
+fn square_handle(painter: &egui::Painter, at: Pos2, dark: bool) {
+    let r = Rect::from_center_size(at, vec2(7.0, 7.0));
+    painter.rect(r, CornerRadius::ZERO, canvas_fill(dark), Stroke::new(1.5, ACCENT), StrokeKind::Middle);
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Undo,
+    Redo,
+    Sliders,
+    Plus,
+}
+
+/// A button that is only a small line drawing, with a soft tile behind it on hover.
+fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    if enabled && resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let colour = if enabled { icon_ink(dark) } else { muted(dark).gamma_multiply(0.5) };
+    let w = Stroke::new(1.5, colour);
+    let c = rect.center();
+    match icon {
+        Icon::Undo | Icon::Redo => {
+            // An arrow that leaves to one side and curls back underneath.
+            let s = if matches!(icon, Icon::Undo) { 1.0 } else { -1.0 };
+            let at = |x: f32, y: f32| c + vec2(x * s, y);
+            p.add(egui::Shape::line(vec![at(-3.0, -6.0), at(-6.5, -2.5), at(-3.0, 1.0)], w));
+            let mut pts = vec![at(-6.5, -2.5)];
+            for i in 0..=12 {
+                let a = (-90.0 + 15.0 * i as f32).to_radians();
+                pts.push(at(2.5 + 4.0 * a.cos(), 1.5 + 4.0 * a.sin()));
+            }
+            pts.push(at(-1.5, 5.5));
+            p.add(egui::Shape::line(pts, w));
+        }
+        Icon::Sliders => {
+            for (y, knob) in [(-3.5, 3.0), (3.5, -3.0)] {
+                p.line_segment([c + vec2(-6.5, y), c + vec2(6.5, y)], w);
+                p.circle(c + vec2(knob, y), 2.0, panel_fill(dark), w);
+            }
+        }
+        Icon::Plus => {
+            p.line_segment([c - vec2(5.5, 0.0), c + vec2(5.5, 0.0)], w);
+            p.line_segment([c - vec2(0.0, 5.5), c + vec2(0.0, 5.5)], w);
+        }
+    }
+    resp.on_hover_text(tip)
+}
+
+/// A diagram type in words for the status line: "Class Diagram" becomes "Class diagram".
+fn kind_sentence(kind: &str) -> String {
+    match kind.strip_suffix(" Diagram") {
+        Some(what) => format!("{what} diagram"),
+        None => kind.to_string(),
+    }
 }
 
 fn apply_style(ctx: &egui::Context, dark: bool) {
     let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    let (panel, line, text) = (panel_fill(dark), hairline(dark), ink(dark));
+    // Chosen things get a soft teal fill and teal words; a focused field a teal outline.
+    visuals.selection.bg_fill = row_fill(dark);
+    visuals.selection.stroke = Stroke::new(1.0, if dark { Color32::from_rgb(94, 200, 188) } else { ACCENT });
     visuals.hyperlink_color = ACCENT;
-    let r = CornerRadius::same(10);
+    let r = CornerRadius::same(6);
     visuals.widgets.noninteractive.corner_radius = r;
     visuals.widgets.inactive.corner_radius = r;
     visuals.widgets.hovered.corner_radius = r;
     visuals.widgets.active.corner_radius = r;
     visuals.widgets.open.corner_radius = r;
-    visuals.window_corner_radius = CornerRadius::same(16);
-    visuals.menu_corner_radius = CornerRadius::same(12);
-    // Buttons are outlined cards: the card's fill with a hairline border, a light grey on hover.
-    let (fill, hover, field) = if dark {
-        (card_fill(true), Color32::from_rgb(32, 38, 52), Color32::from_rgb(14, 18, 26))
+    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.menu_corner_radius = CornerRadius::same(8);
+    // Buttons and fields are outlined: the panel's fill with a hairline border, a light grey on hover.
+    let (hover, field, edge) = if dark {
+        (Color32::from_rgb(34, 38, 47), Color32::from_rgb(15, 17, 21), Color32::from_rgb(70, 77, 91))
     } else {
-        (Color32::WHITE, Color32::from_rgb(245, 246, 248), Color32::from_rgb(245, 246, 248))
+        (Color32::from_rgb(243, 244, 246), Color32::WHITE, Color32::from_rgb(209, 213, 219))
     };
-    visuals.panel_fill = card_fill(dark);
-    visuals.window_fill = card_fill(dark);
-    visuals.window_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.panel_fill = panel;
+    visuals.window_fill = panel;
+    visuals.window_stroke = Stroke::new(1.0, line);
     visuals.extreme_bg_color = field;
+    visuals.text_edit_bg_color = Some(field);
     visuals.faint_bg_color = hover;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, card_line(dark));
-    visuals.widgets.inactive.weak_bg_fill = fill;
-    visuals.widgets.inactive.bg_fill = fill;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.weak_text_color = Some(muted(dark));
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
+    visuals.widgets.noninteractive.fg_stroke.color = if dark { Color32::from_rgb(214, 218, 226) } else { Color32::from_rgb(31, 41, 55) };
+    visuals.widgets.inactive.fg_stroke.color = text;
+    visuals.widgets.hovered.fg_stroke.color = text;
+    visuals.widgets.active.fg_stroke.color = text;
+    visuals.widgets.open.fg_stroke.color = text;
+    visuals.widgets.inactive.weak_bg_fill = panel;
+    visuals.widgets.inactive.bg_fill = panel;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
     visuals.widgets.hovered.weak_bg_fill = hover;
     visuals.widgets.hovered.bg_fill = hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, card_line(dark));
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, edge);
     visuals.widgets.open.weak_bg_fill = hover;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, edge);
     visuals.widgets.active.weak_bg_fill = hover;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, edge);
     ctx.set_visuals(visuals);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
         s.spacing.button_padding = vec2(10.0, 5.0);
-        s.spacing.interact_size.y = 26.0;
+        s.spacing.interact_size.y = 28.0;
     });
 }
 
@@ -2752,22 +2992,22 @@ fn family_colour(f: &str) -> Color32 {
     }
 }
 
-/// A small white picture of a diagram type inside its badge: a class box for class diagrams,
-/// lifelines for sequence diagrams, an oval for use cases and so on. Types without a picture of
-/// their own show their first letter.
-/// The app's mark, kept minimal: two dots joined by one line in the accent colour, a single
-/// connector, which is what a diagram is made of.
-fn paint_logo(p: &egui::Painter, r: Rect) {
-    let a = r.left_bottom() + vec2(4.0, -5.0);
-    let b = r.right_top() + vec2(-5.0, 5.0);
-    p.line_segment([a, b], Stroke::new(2.0, ACCENT));
-    p.circle_filled(a, 3.5, ACCENT);
-    p.circle_filled(b, 3.5, ACCENT);
+/// The app's mark, kept minimal: two dots joined by one line, a single connector, which is what
+/// a diagram is made of.
+fn paint_logo(p: &egui::Painter, r: Rect, col: Color32) {
+    let a = r.left_bottom() + vec2(4.0, -4.0);
+    let b = r.right_top() + vec2(-4.0, 4.0);
+    p.line_segment([a, b], Stroke::new(1.8, col));
+    p.circle_filled(a, 3.0, col);
+    p.circle_filled(b, 3.0, col);
 }
 
-fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
+/// A small line picture of a diagram type: a class box for class diagrams, lifelines for
+/// sequence diagrams, an oval for use cases and so on. Types without a picture of their own show
+/// their first letter.
+fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str, col: Color32) {
     let k = kind.to_lowercase();
-    let w = Stroke::new(1.2, Color32::WHITE);
+    let w = Stroke::new(1.2, col);
     let c = r.center();
     let at = |x: f32, y: f32| pos2(r.left() + r.width() * x, r.top() + r.height() * y);
     let line = |a: Pos2, b: Pos2| p.line_segment([a, b], w);
@@ -2775,7 +3015,7 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
     if has(&["sequence", "communication", "interaction overview", "timing"]) {
         // Two lifelines with a message between them.
         for x in [0.3, 0.7] {
-            p.rect_filled(Rect::from_center_size(at(x, 0.24), vec2(4.0, 2.6)), CornerRadius::ZERO, Color32::WHITE);
+            p.rect_filled(Rect::from_center_size(at(x, 0.24), vec2(4.0, 2.6)), CornerRadius::ZERO, col);
             line(at(x, 0.36), at(x, 0.84));
         }
         line(at(0.3, 0.58), at(0.7, 0.58));
@@ -2788,7 +3028,7 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
         line(at(0.5, 0.38), at(0.5, 0.54));
         p.add(egui::Shape::closed_line(vec![at(0.5, 0.54), at(0.7, 0.7), at(0.5, 0.86), at(0.3, 0.7)], w));
     } else if has(&["state", "machine"]) {
-        p.circle_filled(at(0.24, 0.5), 1.8, Color32::WHITE);
+        p.circle_filled(at(0.24, 0.5), 1.8, col);
         p.rect_stroke(Rect::from_center_size(at(0.62, 0.5), vec2(r.width() * 0.5, r.height() * 0.36)), CornerRadius::same(3), w, StrokeKind::Middle);
     } else if has(&["package", "model", "profile"]) {
         // A folder.
@@ -2797,7 +3037,7 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
     } else if has(&["component"]) {
         p.rect_stroke(Rect::from_min_max(at(0.32, 0.2), at(0.8, 0.8)), CornerRadius::ZERO, w, StrokeKind::Middle);
         for y in [0.36, 0.6] {
-            p.rect_filled(Rect::from_center_size(at(0.32, y), vec2(5.0, 2.6)), CornerRadius::ZERO, Color32::WHITE);
+            p.rect_filled(Rect::from_center_size(at(0.32, y), vec2(5.0, 2.6)), CornerRadius::ZERO, col);
         }
     } else if has(&["deployment", "network", "infrastructure"]) {
         // A 3D node box.
@@ -2816,34 +3056,37 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str) {
         line(at(0.24, 0.6), at(0.76, 0.6));
     } else {
         let letter: String = kind.chars().take(1).collect();
-        p.text(c, Align2::CENTER_CENTER, letter, FontId::proportional(10.0), Color32::WHITE);
+        p.text(c, Align2::CENTER_CENTER, letter, FontId::proportional(10.0), col);
     }
 }
 
-/// A full-width, left-aligned list entry with a badge showing its diagram type, coloured by family.
-fn list_row(ui: &mut egui::Ui, selected: bool, family: &str, kind: &str, text: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+/// A full-width, left-aligned list entry: a small grey picture of its diagram type and its name.
+/// The open diagram's row has a soft fill.
+fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let dark = ui.visuals().dark_mode;
     let p = ui.painter();
-    // The open diagram is a raised white row with a hairline border; others only tint on hover.
     if selected {
-        p.rect(rect, CornerRadius::same(10), card_fill(dark), Stroke::new(1.0, card_line(dark)), egui::StrokeKind::Inside);
+        p.rect_filled(rect, CornerRadius::same(6), row_fill(dark));
     } else if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(10), ui.visuals().widgets.hovered.weak_bg_fill);
+        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill);
     }
-    let badge = Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(18.0, 18.0));
-    p.rect_filled(badge, CornerRadius::same(4), family_colour(family));
-    paint_kind_glyph(p, badge, kind);
+    let glyph = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(18.0, 18.0));
+    paint_kind_glyph(p, glyph, kind, if selected { icon_ink(dark) } else { muted(dark) });
     let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
-    let galley = ui.painter().layout(text.to_string(), FontId::proportional(13.5), color, rect.width() - 56.0);
+    let font = FontId::proportional(14.0);
+    let x = glyph.right() + 8.0;
+    let galley = p.layout(text.to_string(), font.clone(), color, rect.right() - x - 8.0);
     let row = galley.rows.first().map(|r| r.text()).unwrap_or_default();
     let shown = if galley.rows.len() > 1 { format!("{}…", row.trim_end()) } else { text.to_string() };
-    p.text(pos2(badge.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, shown, FontId::proportional(13.5), color);
+    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, shown, font, color);
     resp
 }
 
-/// Draws a tiny preview of an element for the palette.
-fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palette) {
+/// Draws a tiny preview of an element. With `mono` (a line colour and the colour behind it) it
+/// is an outline only: every stroke in the line colour, solid parts filled with it, the rest
+/// with the background.
+fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palette, mono: Option<(Color32, Color32)>) {
     let mut items = vec![];
     let view = match spec.kind {
         Kind::Edge(_) => {
@@ -2868,6 +3111,19 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
         }
     };
     items.retain(|i| matches!(i, render::Item::Poly { .. }));
+    if let Some((line, behind)) = mono {
+        for it in &mut items {
+            if let render::Item::Poly { fill, stroke, .. } = it {
+                if let Some(f) = fill {
+                    let solid = *f == pal.ink || (f.a() > 200 && f.r().max(f.g()).max(f.b()) < 110);
+                    *f = if solid { line } else { behind };
+                }
+                if let Some(s) = stroke {
+                    *s = (1.2 / view.zoom, line, s.2);
+                }
+            }
+        }
+    }
     render::paint(painter, &items, &view);
 }
 

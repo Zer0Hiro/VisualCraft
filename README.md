@@ -18,8 +18,8 @@ It draws UML, BPMN, flowcharts and more, and can open and save Visual Paradigm p
 - **Many diagram types**: class, use case, sequence, activity, BPMN, flowchart, wireframes and more, each with its own shape palette (searchable).
 - **Edit on a canvas**: drag shapes in from the sidebar, connect them, move, resize, snap to grid, align and arrange, undo and redo.
 - **Properties panel** for names, attributes, operations, colours and connector ends.
-- **Zoom and pan** with the mouse wheel, touchpad pinch, or the zoom pill (`Ctrl +`, `Ctrl -`, `Ctrl 0`, `Ctrl 1` to fit).
-- **Light and dark themes**, in a clean card-style layout.
+- **Zoom and pan** with the mouse wheel, touchpad pinch, or the zoom buttons in the status bar (`Ctrl +`, `Ctrl -`, `Ctrl 0`, `Ctrl 1` to fit).
+- **Light and dark themes**, in a flat, edge-to-edge layout: white panels parted by hairlines, a light dotted canvas and a teal selection colour.
 - **Open**: VisualCraft projects (`.vcraft`), Visual Paradigm (`.vpp`), Mermaid, PlantUML, draw.io / diagrams.net, UML XMI and Graphviz DOT.
 - **Save and export**: VisualCraft project, Visual Paradigm project (`.vpp`, all diagrams), PNG, SVG, Mermaid, PlantUML, draw.io, XMI and DOT.
 

@@ -90,6 +90,19 @@ VisualCraft lists them in this order under Details (`model::USE_CASE_DETAILS`), 
 case's own ID (`USER_ID` column) and primary actors (`primaryActors` field). Choices are drop-down
 lists, and a value another tool wrote that isn't on the list is still kept and shown.
 
+## Paste and duplicate (decompiled)
+
+From lib01.jar and vpplatform.jar (the launcher `/usr/bin/visual-paradigm` is a shell script, so the
+Java bytecode is the program):
+
+| What | Value / rule | Where |
+|---|---|---|
+| Paste counter | `f` is set to 0 on copy, and `f += 1` before each paste | `v.cfm.f.<init>`, `v.cfm.f.g()`, `v.cfm.f.a(c,boolean,Point,boolean)` bytecode 0-11 |
+| Paste into the same diagram with no drop point | shift = `h() * 10` on x and y (multiplied by zoom, then divided back, so it's diagram units) | `v.did.ama.<init>` bytecode 978-1030 (`bipush 10; imul`) |
+| Duplicate | uses the same paste path with a fresh copy, so it lands 10 further | `v.did.afq.a(b[],f,boolean,Point,boolean,boolean)`, "Duplicate"/"Paste" at bytecode 249/260 |
+
+VisualCraft: `PASTE_STEP = 10` in `src/app.rs`. Each paste moves 10 further than the last; Duplicate lands 10 away.
+
 ## New diagram window (decompiled)
 
 From vpplatform.jar:
@@ -166,5 +179,4 @@ and the bundled Java runtime.
 - New light/dark theme with an indigo accent (99,102,241) instead of the Metal look.
 - BPMN pools start at 640x180 (the original's 80x80 is replaced by its layout code).
 - Element kinds without a traced size use per-family sizes in `catalog.rs`;
-  notation families other than UML get their own tints. Paste offset 20 and
-  tidy-up gaps 60/80 are chosen.
+  notation families other than UML get their own tints. Tidy-up gaps 60/80 are chosen.

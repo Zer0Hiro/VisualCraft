@@ -267,10 +267,9 @@
     {
       "name": "paste_offset",
       "group": "editing",
-      "value": 20,
-      "unit": "diagram units",
-      "estimated": true,
-      "source": "chosen"
+      "value": 10,
+      "unit": "diagram units per paste since the copy",
+      "source": "lib01.jar v.did.ama.<init> bytecode 978-1030: offset = clipboard.h() * 10 (scaled by zoom then divided back); vpplatform.jar v.cfm.f.a(c,boolean,Point,boolean) does f++ before each paste, g()/<init> reset f=0"
     },
     {
       "name": "layout_gap_x",

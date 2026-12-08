@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex};
 pub const GRID: f32 = 10.0;
 pub const UNDO_LIMIT: usize = 30;
 pub const RECENT_LIMIT: usize = 10;
+/// Each paste lands this much further along than the last (decompiled v.did.ama).
+pub const PASTE_STEP: f32 = 10.0;
 const ZOOM_MIN: f32 = 0.1;
 const ZOOM_MAX: f32 = 100.0;
 /// Zoom In / Zoom Out add or subtract this (v.dft.v / v.dft.w, v.boo.p.b/c).
@@ -559,7 +561,9 @@ impl App {
         }
     }
 
-    fn paste(&mut self, offset: f32) {
+    fn paste(&mut self) {
+        // The original shifts the n-th paste since a copy by 10 x n (v.did.ama constructor, v.cfm.f.f counter).
+        let offset = PASTE_STEP;
         if self.clipboard.0.is_empty() || self.diagram().is_none() {
             return;
         }
@@ -594,7 +598,7 @@ impl App {
 
     fn duplicate(&mut self) {
         self.copy_selection();
-        self.paste(20.0);
+        self.paste();
     }
 
     fn reorder(&mut self, to_front: bool) {
@@ -893,7 +897,7 @@ impl App {
             self.delete_selection();
         }
         if cmd(Key::V) {
-            self.paste(20.0);
+            self.paste();
         }
         if cmd(Key::D) {
             self.duplicate();
@@ -1121,7 +1125,7 @@ impl App {
             ui.close();
         }
         if ui.add_enabled(!self.clipboard.0.is_empty(), egui::Button::new("Paste").shortcut_text("Ctrl+V")).clicked() {
-            self.paste(20.0);
+            self.paste();
             ui.close();
         }
         if ui.add_enabled(has_sel, egui::Button::new("Duplicate").shortcut_text("Ctrl+D")).clicked() {
@@ -2157,7 +2161,7 @@ impl App {
             }
             _ => {
                 if ui.add_enabled(!self.clipboard.0.is_empty(), egui::Button::new("Paste")).clicked() {
-                    self.paste(20.0);
+                    self.paste();
                     ui.close();
                 }
                 if ui.button("Tidy up layout").clicked() {
@@ -2556,6 +2560,7 @@ mod tests {
     #[test]
     fn constants_match_the_mechanics_sheet() {
         assert_eq!(sheet("grid_size").as_f64().unwrap() as f32, GRID);
+        assert_eq!(sheet("paste_offset").as_f64().unwrap() as f32, PASTE_STEP);
         assert_eq!(sheet("undo_limit").as_u64().unwrap() as usize, UNDO_LIMIT);
         assert_eq!(sheet("recent_files_limit").as_u64().unwrap() as usize, RECENT_LIMIT);
         assert_eq!(sheet("zoom_min").as_f64().unwrap() as f32, ZOOM_MIN);

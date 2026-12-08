@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VisualCraft
+GenericName=Diagram Editor
+Comment=Draw UML, BPMN, flowcharts and more; opens Visual Paradigm projects
+Exec=visualcraft %f
+Icon=visualcraft
+Terminal=false
+Categories=Graphics;Development;
+Keywords=UML;diagram;BPMN;flowchart;class;sequence;

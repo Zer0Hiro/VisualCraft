@@ -1486,7 +1486,9 @@ impl App {
     /// preconditions...); any shape shows the details it was opened with and can get more.
     fn node_details(&mut self, ui: &mut egui::Ui, node: &Node) {
         let id = node.id;
-        let mut keys: Vec<String> = if node.elem == "UseCase" { model::USE_CASE_DETAILS.iter().map(|k| k.to_string()).collect() } else { vec![] };
+        use model::DetailKind;
+        let template: &[(&str, DetailKind)] = if node.elem == "UseCase" { model::USE_CASE_DETAILS } else { &[] };
+        let mut keys: Vec<String> = template.iter().map(|(k, _)| k.to_string()).collect();
         for (k, _) in &node.props {
             if !keys.contains(k) {
                 keys.push(k.clone());
@@ -1495,11 +1497,31 @@ impl App {
         egui::CollapsingHeader::new(RichText::new("Details").strong()).id_salt(("details", id)).default_open(true).show(ui, |ui| {
             for key in &keys {
                 ui.label(RichText::new(key).small().weak());
-                let mut v = node.prop(key).to_string();
-                let long = matches!(key.as_str(), "Preconditions" | "Post-conditions" | "Assumptions") || v.contains('\n');
+                let current = node.prop(key).to_string();
+                let kind = template.iter().find(|(k, _)| k == key).map(|(_, kind)| kind);
+                let k = key.clone();
+                if let Some(DetailKind::Choice(options)) = kind {
+                    let mut chosen = current.clone();
+                    egui::ComboBox::from_id_salt(("detail", id, key.as_str())).selected_text(if chosen.is_empty() { "—" } else { chosen.as_str() }).width(ui.available_width()).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut chosen, String::new(), "—");
+                        for o in options.iter() {
+                            ui.selectable_value(&mut chosen, o.to_string(), *o);
+                        }
+                        // A value the list doesn't have (from another tool) stays choosable.
+                        if !current.is_empty() && !options.contains(&current.as_str()) {
+                            ui.selectable_value(&mut chosen, current.clone(), current.as_str());
+                        }
+                    });
+                    if chosen != current {
+                        self.checkpoint();
+                        self.update_node(id, |n| n.set_prop(&k, chosen));
+                    }
+                    continue;
+                }
+                let mut v = current;
+                let long = matches!(kind, Some(DetailKind::Lines)) || v.contains('\n');
                 let edit = if long { egui::TextEdit::multiline(&mut v).desired_rows(2) } else { egui::TextEdit::singleline(&mut v) };
                 let r = ui.add(edit.desired_width(f32::INFINITY).id_salt(("detail", id, key.as_str())));
-                let k = key.clone();
                 self.text_changed(r, |app| app.update_node(id, |n| n.set_prop(&k, v)));
             }
             ui.horizontal(|ui| {
@@ -2522,6 +2544,21 @@ mod tests {
         assert_eq!(sheet("diagram_types").as_u64().unwrap() as usize, cat.diagrams.len());
         assert_eq!(cat.spec("Class").size, vec2(80.0, 40.0));
         assert!(!sheet("snap_to_grid_default").as_bool().unwrap() && !sheet("show_grid_default").as_bool().unwrap());
+        // Use case details follow the original's template, in order, with its choice lists.
+        let list = |k: &str| sheet(k).as_str().unwrap().split('|').map(String::from).collect::<Vec<_>>();
+        let detail = |k: &str| match model::USE_CASE_DETAILS.iter().find(|(n, _)| *n == k).map(|(_, kind)| kind) {
+            Some(model::DetailKind::Choice(c)) => c.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            _ => panic!("{k} is not a choice"),
+        };
+        assert_eq!(detail("Level"), list("use_case_level_choices"));
+        assert_eq!(detail("Complexity"), list("use_case_complexity_choices"));
+        assert_eq!(detail("Use Case Status"), list("use_case_status_choices"));
+        assert_eq!(detail("Implementation Status"), list("use_case_implementation_status_choices"));
+        let order: Vec<String> = model::USE_CASE_DETAILS.iter().skip(2).map(|(n, _)| n.to_string()).collect();
+        assert_eq!(order, list("use_case_detail_order"));
+        for k in list("use_case_multiline_details") {
+            assert!(model::USE_CASE_DETAILS.iter().any(|(n, kind)| *n == k && matches!(kind, model::DetailKind::Lines)), "{k}");
+        }
     }
 
     /// Undo keeps at most UNDO_LIMIT steps, and new shapes land on the grid.

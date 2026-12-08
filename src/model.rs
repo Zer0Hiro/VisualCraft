@@ -45,10 +45,28 @@ pub struct Node {
     pub props: Vec<(String, String)>,
 }
 
-/// The details a use case carries in the original, in its order. "ID" is the short user id.
-pub const USE_CASE_DETAILS: &[&str] = &[
-    "ID", "Primary actors", "Level", "Complexity", "Use Case Status", "Implementation Status",
-    "Preconditions", "Post-conditions", "Author", "Assumptions",
+/// How a detail is entered, after the original's tagged-value types (`v.cjz.cvb.b(int)`):
+/// 0 one line of text, 2 a choice from a list, 4 several lines.
+pub enum DetailKind {
+    Text,
+    Lines,
+    Choice(&'static [&'static str]),
+}
+
+/// The details a use case carries in the original, in its order, from the use case template
+/// `v.cjz.daf.a(cse, cdb)`. "ID" is the short user id and "Primary actors" the actors it serves;
+/// those two are fields of the use case itself, not tagged values.
+pub const USE_CASE_DETAILS: &[(&str, DetailKind)] = &[
+    ("ID", DetailKind::Text),
+    ("Primary actors", DetailKind::Text),
+    ("Level", DetailKind::Choice(&["Summary", "User", "Subfunction"])),
+    ("Complexity", DetailKind::Choice(&["Low", "Medium", "High"])),
+    ("Use Case Status", DetailKind::Choice(&["Name Only", "Initial", "Base", "Complete", "Deferred"])),
+    ("Implementation Status", DetailKind::Choice(&["Scheduled", "Started", "Partially Complete", "Complete", "Partially Deferred"])),
+    ("Preconditions", DetailKind::Lines),
+    ("Post-conditions", DetailKind::Lines),
+    ("Author", DetailKind::Text),
+    ("Assumptions", DetailKind::Lines),
 ];
 
 impl Node {

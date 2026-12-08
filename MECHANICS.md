@@ -67,6 +67,28 @@ stores the values the code above sets, which cross-checks the decompiled default
 A test (`vpp::tests::reads_installed_sample_project`) opens that file and checks the class
 shapes against VisualCraft's catalog size.
 
+## Use case details (decompiled)
+
+The original creates the same eight tagged values on every use case in
+`v.cjz.daf.a(v.cjz.cse, v.cjz.cdb)` (lib01.jar). Each one's type is set with `v.cjz.cvb.b(int)`:
+0 is one line of text, 2 is a choice from a list, 4 is several lines. Its saved sample project
+stores the same types (`type=2` and `type=4` in `BaggageSchemas.vpp`).
+
+| Detail | Type | Choices |
+|---|---|---|
+| Level | 2 (choice) | Summary, User, Subfunction |
+| Complexity | 2 (choice) | Low, Medium, High |
+| Use Case Status | 2 (choice) | Name Only, Initial, Base, Complete, Deferred |
+| Implementation Status | 2 (choice) | Scheduled, Started, Partially Complete, Complete, Partially Deferred |
+| Preconditions | 4 (lines) | |
+| Post-conditions | 4 (lines) | |
+| Author | 0 (text) | |
+| Assumptions | 4 (lines) | |
+
+VisualCraft lists them in this order under Details (`model::USE_CASE_DETAILS`), after the use
+case's own ID (`USER_ID` column) and primary actors (`primaryActors` field). Choices are drop-down
+lists, and a value another tool wrote that isn't on the list is still kept and shown.
+
 ## Project file rules (.vpp, opened read-only)
 
 - The file is a SQLite database. Diagrams are rows of `DIAGRAM`, shapes and connectors rows of

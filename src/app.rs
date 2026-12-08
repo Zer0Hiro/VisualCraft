@@ -2564,6 +2564,10 @@ mod tests {
         let cat = Catalog::load();
         assert_eq!(sheet("diagram_types").as_u64().unwrap() as usize, cat.diagrams.len());
         assert_eq!(cat.spec("Class").size, vec2(80.0, 40.0));
+        let event: Vec<f32> = sheet("event_default_size").as_str().unwrap().split('x').map(|v| v.parse().unwrap()).collect();
+        for e in ["BPStartEvent", "BPIntermediateEvent", "BPEndEvent"] {
+            assert_eq!(cat.spec(e).size, vec2(event[0], event[1]), "{e}");
+        }
         assert!(!sheet("snap_to_grid_default").as_bool().unwrap() && !sheet("show_grid_default").as_bool().unwrap());
         // Use case details follow the original's template, in order, with its choice lists.
         let list = |k: &str| sheet(k).as_str().unwrap().split('|').map(String::from).collect::<Vec<_>>();

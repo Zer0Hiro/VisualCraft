@@ -236,10 +236,9 @@
     {
       "name": "event_default_size",
       "group": "shapes",
-      "value": "36x36",
+      "value": "20x20",
       "unit": "diagram units",
-      "estimated": true,
-      "source": "event sizes not traced; chosen"
+      "source": "v.djn.df.<init>: c(new Dimension(20, 20)), the shared parent of v.djn.qg (BPStartEvent), v.djn.dz (BPIntermediateEvent) and v.djn.db (BPEndEvent), with no b(Dimension) creation size; BaggageSchemas.vpp stores every BPStartEvent/BPEndEvent at 20x20"
     },
     {
       "name": "other_shape_sizes",

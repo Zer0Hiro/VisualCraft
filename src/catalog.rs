@@ -948,7 +948,9 @@ fn default_size(shape: Shape, n: &str) -> Vec2 {
         Boundary | Control | EntityIcon => v(56.0, 48.0),
         InitialDot => v(24.0, 24.0),
         Bullseye | CircleX | Circle | Cross => v(30.0, 30.0),
-        EventStart | EventIntermediate | EventEnd => v(36.0, 36.0),
+        // BPMN events: base size 20x20 set in their shared parent v.djn.df (no creation size),
+        // which the original's saved projects also store.
+        EventStart | EventIntermediate | EventEnd => v(20.0, 20.0),
         Dot | HollowDot => v(14.0, 14.0),
         Pin => v(16.0, 16.0),
         Bar => v(120.0, 8.0),

@@ -40,6 +40,7 @@ when its name or compartments need more room.
 | BPMN task | 50x40 | `v.djn.td` |
 | BPMN sub-process | 100x40 | `v.djn.qr` |
 | BPMN gateway | 40x40 | `v.djn.dm` |
+| BPMN start, intermediate and end events | 20x20 | `v.djn.df` (shared parent of `v.djn.qg`, `v.djn.dz`, `v.djn.db`; base size only, so it's also the creation size). The original's saved project stores its events at 20x20 too. |
 | Sequence lifeline | 70x150 | `v.dmb.ka` |
 | Communication lifeline, Part, Wireflow node | 70x40 | `v.dkj.r`, `v.dkm.al`, `v.dou.b` |
 | Deployment node | 80x50 | `v.dkz.ag` |

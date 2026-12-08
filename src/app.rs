@@ -3432,8 +3432,9 @@ impl Default for Prefs {
     }
 }
 
-/// Interface sizes offered in Settings.
-const UI_SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
+/// Interface sizes offered in Settings: the reference steps 1, 1.25, 1.5, 1.75 and 2, plus a few
+/// smaller and in-between sizes.
+const UI_SCALES: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 /// Grid spacings offered in Settings (the reference default is 10).
 const GRID_SIZES: [f32; 5] = [5.0, 10.0, 20.0, 25.0, 50.0];
 /// Autosave choices in Settings: the longest wait in minutes after the first unsaved change
@@ -3502,6 +3503,9 @@ mod tests {
         assert_eq!(sheet("zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
         assert_eq!(sheet("wheel_zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
         assert_eq!(sheet("wheel_scroll_px").as_f64().unwrap() as f32, WHEEL_LINE_PX);
+        for s in sheet("ui_scale_steps").as_str().unwrap().split('|') {
+            assert!(UI_SCALES.contains(&s.parse::<f32>().unwrap()), "interface size {s} is offered");
+        }
         let cat = Catalog::load();
         assert_eq!(sheet("diagram_types").as_u64().unwrap() as usize, cat.diagrams.len());
         assert_eq!(cat.spec("Class").size, vec2(80.0, 40.0));

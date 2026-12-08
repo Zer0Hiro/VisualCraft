@@ -1,8 +1,10 @@
 //! The editor window: diagram list and palette on the left, canvas in the middle,
 //! properties on the right.
 
-use crate::catalog::{Catalog, ElementSpec, Head, Kind, Shape};
+use crate::catalog::{Catalog, ElementSpec, Kind, Shape};
 use crate::model::{self, Diagram, Edge, Node, Project, FILE_EXTENSION};
+use crate::interop;
+use crate::layout;
 use crate::render::{self, Palette, View};
 use crate::shapes;
 use eframe::egui::{
@@ -110,24 +112,13 @@ pub struct App {
 impl App {
     pub fn new(screenshot_path: Option<PathBuf>, open: Option<PathBuf>) -> Self {
         let cat = Catalog::load();
-        let mut project = crate::sample::sample_project(&cat);
-        let mut path = None;
-        let mut status = "Welcome! Pick a diagram on the left, or create one with + New.".to_string();
-        if let Some(p) = open {
-            match Project::load(&p) {
-                Ok(pr) => {
-                    project = pr;
-                    status = format!("Opened {}", p.display());
-                    path = Some(p);
-                }
-                Err(e) => status = format!("Couldn't open {}: {e}", p.display()),
-            }
-        }
-        App {
+        let project = crate::sample::sample_project(&cat);
+        let status = "Welcome! Pick a diagram on the left, or create one with + New.".to_string();
+        let mut app = App {
             cat,
             saved: project.clone(),
             project,
-            path,
+            path: None,
             current: 0,
             views: HashMap::new(),
             sel: vec![],
@@ -158,7 +149,11 @@ impl App {
             captured: Arc::new(Mutex::new(None)),
             hide_selection: false,
             style_applied: None,
+        };
+        if let Some(p) = open {
+            app.run_pending(Pending::Open(Some(p)));
         }
+        app
     }
 
     // ----- small helpers -------------------------------------------------
@@ -272,17 +267,28 @@ impl App {
             }
             Pending::Open(path) => {
                 let path = path.or_else(|| {
-                    rfd::FileDialog::new()
-                        .add_filter("VisualCraft project", &[FILE_EXTENSION])
-                        .add_filter("All files", &["*"])
-                        .pick_file()
+                    let mut dialog = rfd::FileDialog::new().add_filter("Diagrams", &interop::Format::all_open_extensions());
+                    for f in [interop::Format::VisualCraft, interop::Format::Vpp, interop::Format::Mermaid, interop::Format::PlantUml, interop::Format::DrawIo, interop::Format::Xmi, interop::Format::Dot] {
+                        dialog = dialog.add_filter(f.label(), f.extensions());
+                    }
+                    dialog.add_filter("All files", &["*"]).pick_file()
                 });
                 if let Some(path) = path {
-                    match Project::load(&path) {
+                    match interop::import(&path, &self.cat) {
                         Ok(p) => {
-                            self.replace_project(p, Some(path.clone()));
-                            self.push_recent(path.clone());
-                            self.status = format!("Opened {}", path.display());
+                            // Other formats open as a new, unsaved project so the original file is never overwritten.
+                            let native = path.extension().is_some_and(|e| e == FILE_EXTENSION);
+                            let shapes: usize = p.diagrams.iter().map(|d| d.nodes.len()).sum();
+                            let diagrams = p.diagrams.len();
+                            self.replace_project(p, native.then(|| path.clone()));
+                            if native {
+                                self.push_recent(path.clone());
+                                self.status = format!("Opened {}", path.display());
+                            } else {
+                                // Nothing is saved as a VisualCraft project yet, so closing asks first.
+                                self.saved = Project { name: String::new(), diagrams: vec![], next_id: 0 };
+                                self.status = format!("Imported {diagrams} diagram(s) with {shapes} shapes from {} — Save to keep it as a VisualCraft project", path.display());
+                            }
                         }
                         Err(e) => self.status = format!("Couldn't open {}: {e}", path.display()),
                     }
@@ -346,6 +352,32 @@ impl App {
         let name = sanitize(&d.name);
         if let Some(path) = rfd::FileDialog::new().add_filter("SVG image", &["svg"]).set_file_name(format!("{name}.svg")).save_file() {
             match std::fs::write(&path, svg) {
+                Ok(()) => self.status = format!("Exported {}", path.display()),
+                Err(e) => self.status = format!("Couldn't export: {e}"),
+            }
+        }
+    }
+
+    /// Write the current diagram (or, for draw.io and XMI, every diagram) in another format.
+    fn export_as(&mut self, format: interop::Format) {
+        let Some(d) = self.diagram() else { return };
+        if d.nodes.is_empty() {
+            self.status = "Nothing to export yet".into();
+            return;
+        }
+        let all = matches!(format, interop::Format::DrawIo | interop::Format::Xmi);
+        let list: Vec<&Diagram> = if all { self.project.diagrams.iter().collect() } else { vec![d] };
+        let name = sanitize(if all { &self.project.name } else { &d.name });
+        let ext = format.extensions()[0];
+        let text = match interop::export(&list, format, &self.cat) {
+            Ok(t) => t,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        if let Some(path) = rfd::FileDialog::new().add_filter(format.label(), format.extensions()).set_file_name(format!("{name}.{ext}")).save_file() {
+            match std::fs::write(&path, text) {
                 Ok(()) => self.status = format!("Exported {}", path.display()),
                 Err(e) => self.status = format!("Couldn't export: {e}"),
             }
@@ -549,67 +581,12 @@ impl App {
     /// Arranges shapes in layers that follow the connectors (parents above children).
     fn auto_layout(&mut self) {
         let Some(d) = self.diagram() else { return };
-        let movable: Vec<u64> = d
-            .nodes
-            .iter()
-            .filter(|n| {
-                let s = self.cat.spec(&n.elem).shape();
-                !shapes::is_container(s) && s != Shape::Lifeline
-            })
-            .map(|n| n.id)
-            .collect();
+        let movable = layout::movable(d, &self.cat);
         if movable.len() < 2 {
             return;
         }
-        // Edges as (upper, lower). Inheritance-like arrows point at the parent, which goes on top.
-        let links: Vec<(u64, u64)> = d
-            .edges
-            .iter()
-            .filter(|e| movable.contains(&e.from) && movable.contains(&e.to) && e.from != e.to)
-            .map(|e| match self.cat.spec(&e.elem).kind {
-                Kind::Edge(s) if s.head == Head::Hollow => (e.to, e.from),
-                _ => (e.from, e.to),
-            })
-            .collect();
-        let mut level: HashMap<u64, usize> = movable.iter().map(|&id| (id, 0)).collect();
-        for _ in 0..movable.len() {
-            let mut changed = false;
-            for &(a, b) in &links {
-                let want = level[&a] + 1;
-                if want > level[&b] && want < movable.len() {
-                    level.insert(b, want);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
         let origin = d.bounds().map(|b| b.min).unwrap_or(pos2(40.0, 40.0));
-        let mut rows: Vec<Vec<u64>> = vec![];
-        for &id in &movable {
-            let l = level[&id];
-            if rows.len() <= l {
-                rows.resize(l + 1, vec![]);
-            }
-            rows[l].push(id);
-        }
-        let x_of = |id: u64| d.node(id).map(|n| n.rect[0]).unwrap_or(0.0);
-        for row in &mut rows {
-            row.sort_by(|a, b| x_of(*a).total_cmp(&x_of(*b)));
-        }
-        let size = |id: u64| d.node(id).map(|n| vec2(n.rect[2], n.rect[3])).unwrap_or(Vec2::ZERO);
-        let mut placed = vec![];
-        let mut y = origin.y;
-        for row in &rows {
-            let mut x = origin.x;
-            let h = row.iter().map(|&id| size(id).y).fold(0.0, f32::max);
-            for &id in row {
-                placed.push((id, model::snap(x, GRID), model::snap(y, GRID)));
-                x += size(id).x + 60.0;
-            }
-            y += h + 80.0;
-        }
+        let placed = layout::layered(d, &self.cat, &movable, origin, GRID);
         self.checkpoint();
         if let Some(d) = self.diagram_mut() {
             for (id, x, y) in placed {
@@ -1008,7 +985,7 @@ impl App {
             self.request(Pending::New);
             ui.close();
         }
-        if ui.add(egui::Button::new("Open…").shortcut_text("Ctrl+O")).clicked() {
+        if ui.add(egui::Button::new("Open… (also .vpp, Mermaid, PlantUML, draw.io, XMI, DOT)").shortcut_text("Ctrl+O")).clicked() {
             self.request(Pending::Open(None));
             ui.close();
         }
@@ -1041,6 +1018,15 @@ impl App {
             self.export_svg();
             ui.close();
         }
+        ui.menu_button("Export as", |ui| {
+            for f in interop::Format::EXPORT {
+                let what = if matches!(f, interop::Format::DrawIo | interop::Format::Xmi) { "all diagrams" } else { "this diagram" };
+                if ui.button(format!("{} ({what})…", f.label())).clicked() {
+                    self.export_as(f);
+                    ui.close();
+                }
+            }
+        });
         ui.separator();
         if ui.button("Quit").clicked() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);

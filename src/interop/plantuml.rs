@@ -1,0 +1,857 @@
+//! PlantUML: class, use case, sequence, activity (new syntax), state, ER (IE notation),
+//! component/deployment and mind map diagrams.
+
+use super::{class_arrow, class_arrow_text, members, mermaid, quoted, split_relation, unquote, Rel, Sketch};
+use crate::catalog::{Catalog, Shape};
+use crate::model::{Diagram, Node};
+use std::collections::HashMap;
+use std::fmt::Write;
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Kind {
+    Class,
+    UseCase,
+    Sequence,
+    Activity,
+    State,
+    Er,
+    Mind,
+    Generic,
+}
+
+/// Each @start…@end block becomes one diagram.
+pub fn import(text: &str) -> Result<Vec<Sketch>, String> {
+    let mut out = vec![];
+    let mut block: Option<(String, Vec<String>)> = None;
+    for raw in text.lines() {
+        let t = raw.trim();
+        if t.starts_with("@start") {
+            block = Some((t.to_string(), vec![]));
+            continue;
+        }
+        if t.starts_with("@end") {
+            if let Some((start, body)) = block.take() {
+                out.push(diagram(&start, &body));
+            }
+            continue;
+        }
+        if let Some((_, body)) = &mut block {
+            body.push(raw.to_string());
+        }
+    }
+    if out.is_empty() && block.is_none() {
+        // No @startuml: read the whole file as one diagram.
+        out.push(diagram("@startuml", &text.lines().map(String::from).collect::<Vec<_>>()));
+    } else if let Some((start, body)) = block {
+        out.push(diagram(&start, &body));
+    }
+    Ok(out)
+}
+
+/// Lines without comments, notes, skin parameters or titles.
+fn clean(body: &[String]) -> Vec<String> {
+    let mut out = vec![];
+    let mut in_note = false;
+    let mut in_block_comment = false;
+    for l in body {
+        let t = l.trim();
+        if in_block_comment {
+            in_block_comment = !t.contains("'/");
+            continue;
+        }
+        if t.starts_with("/'") {
+            in_block_comment = !t.contains("'/");
+            continue;
+        }
+        if in_note {
+            in_note = !(t.starts_with("end note") || t.starts_with("endnote") || t.starts_with("end legend"));
+            continue;
+        }
+        if (t.starts_with("note ") || t.starts_with("legend")) && !t.contains(':') && !t.contains(" as ") {
+            in_note = true;
+            continue;
+        }
+        let skip = ["'", "skinparam", "title", "header", "footer", "caption", "hide", "show", "left to right", "top to bottom", "!", "scale", "autonumber", "note ", "allowmixing", "set ", "newpage"];
+        if t.is_empty() || skip.iter().any(|s| t.starts_with(s)) {
+            continue;
+        }
+        out.push(l.clone());
+    }
+    out
+}
+
+fn detect(start: &str, lines: &[String]) -> Kind {
+    if start.starts_with("@startmindmap") || start.starts_with("@startwbs") {
+        return Kind::Mind;
+    }
+    let first = |l: &String| l.split_whitespace().next().unwrap_or("").to_string();
+    let any = |f: &dyn Fn(&str) -> bool| lines.iter().any(|l| f(l.trim()));
+    if any(&|t| t == "start" || (t.starts_with(':') && t.ends_with(';')) || t.starts_with("if (") || t == "stop") {
+        return Kind::Activity;
+    }
+    if any(&|t| t.starts_with("state ") || t.contains("[*]")) {
+        return Kind::State;
+    }
+    if any(&|t| t.starts_with("entity ") && t.contains('{')) || any(&|t| ["||--", "}o--", "|o--", "}|--"].iter().any(|a| t.contains(a))) {
+        return Kind::Er;
+    }
+    if lines.iter().any(|l| ["class", "interface", "abstract", "enum", "annotation", "struct", "protocol", "record"].contains(&first(l).as_str())) {
+        return Kind::Class;
+    }
+    if any(&|t| t.starts_with("usecase") || (t.starts_with('(') && t.contains(')')) || t.contains("--> (") || t.contains("-- (") || (t.starts_with(':') && t.matches(':').count() >= 2 && !t.ends_with(';'))) {
+        return Kind::UseCase;
+    }
+    let seq_words = ["participant", "boundary", "control", "collections", "queue", "entity"];
+    if lines.iter().any(|l| seq_words.contains(&first(l).as_str())) || any(&|t| (t.contains("->") || t.contains("<-")) && t.contains(':') && !t.contains('[') && !t.contains("..")) {
+        return Kind::Sequence;
+    }
+    if lines.iter().any(|l| first(l) == "actor") && any(&|t| t.contains("--")) {
+        return Kind::UseCase;
+    }
+    Kind::Generic
+}
+
+fn diagram(start: &str, body: &[String]) -> Sketch {
+    let lines = clean(body);
+    match detect(start, &lines) {
+        Kind::Class => classes(&lines),
+        Kind::UseCase => things(&lines, "Use Case Diagram"),
+        Kind::Generic => things(&lines, ""),
+        Kind::Sequence => sequence(&lines),
+        Kind::Activity => activity(&lines),
+        Kind::State => mermaid::state(&lines, "State Machine Diagram"),
+        Kind::Er => er(&lines),
+        Kind::Mind => mind(&lines),
+    }
+}
+
+/// `keyword "Long name" as A <<stereo>> {` → (key, name, stereotype, opens a block).
+fn declaration(rest: &str) -> (String, String, String, bool) {
+    let mut rest = rest.trim().to_string();
+    let opens = rest.ends_with('{');
+    if opens {
+        rest.pop();
+    }
+    let mut stereo = String::new();
+    if let (Some(a), Some(b)) = (rest.find("<<"), rest.find(">>")) {
+        if a < b {
+            stereo = rest[a + 2..b].trim().to_string();
+            rest = format!("{}{}", &rest[..a], &rest[b + 2..]);
+        }
+    }
+    // Drop colours (#pink) and generics.
+    let rest = rest.split(" #").next().unwrap_or(&rest).trim().to_string();
+    let (key, name) = if let Some(i) = rest.find(" as ") {
+        let (a, b) = (rest[..i].trim(), rest[i + 4..].trim());
+        if a.starts_with('"') || a.starts_with('[') || a.starts_with('(') || a.starts_with(':') {
+            (b.to_string(), strip_marks(a))
+        } else {
+            (a.to_string(), strip_marks(b))
+        }
+    } else {
+        let n = strip_marks(&rest);
+        (n.clone(), n)
+    };
+    (key.split_whitespace().next().unwrap_or("").to_string().trim_matches('"').to_string(), name.replace("\\n", "\n"), stereo, opens)
+}
+
+fn strip_marks(s: &str) -> String {
+    let s = s.trim();
+    let inner = if (s.starts_with('[') && s.ends_with(']')) || (s.starts_with('(') && s.ends_with(')')) || (s.starts_with(':') && s.ends_with(':') && s.len() > 1) {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    };
+    unquote(inner)
+}
+
+// ----- class --------------------------------------------------------------------
+
+fn classes(lines: &[String]) -> Sketch {
+    let mut sk = Sketch::new("Class Diagram", "Class Diagram");
+    let mut open: Option<String> = None;
+    let mut depth = 0;
+    let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
+    for l in lines {
+        let t = l.trim();
+        if let Some(key) = open.clone() {
+            if t.starts_with('}') {
+                open = None;
+            } else {
+                let line = if t.starts_with("==") || t.starts_with("..") || t.starts_with("__") { "--" } else { t };
+                bodies.entry(key).or_default().push(line.to_string());
+            }
+            continue;
+        }
+        let word = t.split_whitespace().next().unwrap_or("");
+        let elem = match word {
+            "class" | "struct" | "record" | "protocol" => Some("Class"),
+            "interface" => Some("InterfaceClass"),
+            "enum" => Some("Enumeration"),
+            "abstract" | "annotation" => Some("Class"),
+            "entity" => Some("Class"),
+            _ => None,
+        };
+        if let Some(elem) = elem {
+            let mut rest = t[word.len()..].trim();
+            if word == "abstract" {
+                rest = rest.strip_prefix("class").unwrap_or(rest).trim();
+            }
+            let (key, name, stereo, opens) = declaration(rest);
+            let n = sk.node(&key, elem);
+            n.elem = elem.into();
+            n.name = name;
+            n.stereotype = if word == "abstract" && stereo.is_empty() { "abstract".into() } else { stereo };
+            if opens {
+                open = Some(key);
+            }
+            continue;
+        }
+        if word == "package" || word == "namespace" || word == "together" {
+            if t.ends_with('{') {
+                depth += 1;
+            }
+            continue;
+        }
+        if t == "}" {
+            depth = (depth as i32 - 1).max(0) as usize;
+            continue;
+        }
+        if let Some((l, arrow, r, label, lm, rm)) = split_relation(t) {
+            if let Some((rel, swap)) = class_arrow(&arrow) {
+                let lk = endpoint(&mut sk, &l, "Class");
+                let rk = endpoint(&mut sk, &r, "Class");
+                let (from, to, fl, tl) = if swap { (rk, lk, rm, lm) } else { (lk, rk, lm, rm) };
+                let e = sk.edge(rel.uml_elem(), &from, &to, &label);
+                e.from_label = fl;
+                e.to_label = tl;
+                continue;
+            }
+        }
+        if let Some(c) = t.find(':') {
+            let key = endpoint(&mut sk, &t[..c], "Class");
+            bodies.entry(key).or_default().push(t[c + 1..].trim().to_string());
+        }
+    }
+    for (key, lines) in bodies {
+        let has_sep = lines.iter().any(|l| l == "--");
+        let body = if has_sep {
+            lines.join("\n")
+        } else {
+            let (a, o): (Vec<String>, Vec<String>) = lines.into_iter().partition(|l| !l.contains('('));
+            super::body_from(&a, &o)
+        };
+        sk.node(&key, "Class").body = body;
+    }
+    sk
+}
+
+// ----- use case / component / deployment ------------------------------------------------
+
+const KEYWORDS: &[(&str, &str)] = &[
+    ("actor", "Actor"),
+    ("usecase", "UseCase"),
+    ("component", "Component"),
+    ("node", "Node"),
+    ("database", "FlowchartDatabase"),
+    ("storage", "FlowchartDatabase"),
+    ("interface", "StructuredInterface"),
+    ("artifact", "Artifact"),
+    ("file", "Artifact"),
+    ("package", "Package"),
+    ("folder", "Package"),
+    ("frame", "Package"),
+    ("rectangle", "Rectangle"),
+    ("card", "Rectangle"),
+    ("agent", "Rectangle"),
+    ("cloud", "Rectangle"),
+    ("queue", "Rectangle"),
+    ("stack", "Rectangle"),
+    ("collections", "Rectangle"),
+    ("boundary", "Rectangle"),
+    ("control", "Rectangle"),
+    ("hexagon", "FlowchartPreparation"),
+    ("circle", "FlowchartOnPageReference"),
+    ("label", "TextBox"),
+    ("person", "C4modelPerson"),
+];
+
+/// A relation end: `(Use case)`, `:Actor:`, `[Component]`, a quoted name or an alias.
+fn endpoint(sk: &mut Sketch, raw: &str, default: &str) -> String {
+    let t = raw.trim();
+    let (elem, name) = if t.starts_with('(') && t.ends_with(')') {
+        ("UseCase", strip_marks(t))
+    } else if t.starts_with(':') && t.ends_with(':') && t.len() > 1 {
+        ("Actor", strip_marks(t))
+    } else if t.starts_with('[') && t.ends_with(']') {
+        ("Component", strip_marks(t))
+    } else {
+        (default, unquote(t))
+    };
+    let key = name.clone();
+    if !sk.has(&key) {
+        sk.node(&key, elem).name = name;
+    }
+    key
+}
+
+fn things(lines: &[String], kind: &str) -> Sketch {
+    let mut sk = Sketch::new(if kind.is_empty() { "Imported diagram" } else { kind }, kind);
+    let default = if kind == "Use Case Diagram" { "UseCase" } else { "Component" };
+    for l in lines {
+        let t = l.trim().trim_end_matches('{').trim();
+        if t.is_empty() || t == "}" {
+            continue;
+        }
+        let word = t.split_whitespace().next().unwrap_or("");
+        if let Some((_, elem)) = KEYWORDS.iter().find(|(k, _)| *k == word) {
+            let rest = t[word.len()..].trim();
+            if !rest.is_empty() && split_relation(rest).is_none() {
+                let (key, name, stereo, _) = declaration(rest);
+                if !key.is_empty() {
+                    let n = sk.node(&key, elem);
+                    n.elem = elem.to_string();
+                    n.name = name;
+                    n.stereotype = stereo;
+                    continue;
+                }
+            }
+        }
+        if let Some((l, arrow, r, label, ..)) = split_relation(t) {
+            let lk = endpoint(&mut sk, &l, default);
+            let rk = endpoint(&mut sk, &r, default);
+            let low = label.to_ascii_lowercase();
+            let (rel, swap) = class_arrow(&arrow).unwrap_or((Rel::Association, false));
+            let (from, to) = if swap { (rk, lk) } else { (lk, rk) };
+            let elem = if low.contains("include") {
+                "Include"
+            } else if low.contains("extend") {
+                "Extend"
+            } else if kind == "Use Case Diagram" {
+                rel.uml_elem()
+            } else {
+                match rel {
+                    Rel::Dependency => "Dependency",
+                    Rel::Generalization => "Generalization",
+                    Rel::Realization => "Realization",
+                    _ => "",
+                }
+            };
+            let name = if low.contains("<<") { String::new() } else { label };
+            sk.edge(elem, &from, &to, &name);
+            continue;
+        }
+        // A bare (Use case), :Actor: or [Component] on its own line.
+        if (t.starts_with('(') || t.starts_with(':') || t.starts_with('[')) && !t.contains("->") {
+            let (key, name, _, _) = declaration(t);
+            let e = if t.starts_with('(') { "UseCase" } else if t.starts_with(':') { "Actor" } else { "Component" };
+            sk.node(&key, e).name = name;
+        }
+    }
+    sk
+}
+
+// ----- sequence -----------------------------------------------------------------
+
+fn sequence(lines: &[String]) -> Sketch {
+    let mut sk = Sketch::new("Sequence Diagram", "Sequence Diagram");
+    let words = ["participant", "actor", "boundary", "control", "entity", "database", "collections", "queue"];
+    let skip = ["activate", "deactivate", "destroy", "create", "alt", "else", "opt", "loop", "par", "break", "critical", "group", "end", "ref", "box", "return", "...", "|||", "==", "hnote", "rnote", "||"];
+    for l in lines {
+        let t = l.trim();
+        let word = t.split_whitespace().next().unwrap_or("");
+        if words.contains(&word) {
+            let (key, name, stereo, _) = declaration(&t[word.len()..]);
+            let n = sk.node(&key, "InteractionLifeLine");
+            n.name = name;
+            n.stereotype = if word == "participant" { stereo } else { word.to_string() };
+            continue;
+        }
+        if skip.iter().any(|s| t.starts_with(s)) {
+            continue;
+        }
+        let (main, text) = match t.find(':') {
+            Some(i) => (&t[..i], t[i + 1..].trim()),
+            None => (t, ""),
+        };
+        let chars: Vec<char> = main.chars().collect();
+        let Some(pos) = chars.iter().position(|c| *c == '-' || *c == '<') else { continue };
+        let mut end = pos;
+        while end < chars.len() && matches!(chars[end], '-' | '>' | '<' | '/' | '\\') {
+            end += 1;
+        }
+        // "->x" (lost message) and "->o" end markers.
+        if end < chars.len() && matches!(chars[end], 'x' | 'o') && chars.get(end + 1).is_none_or(|c| c.is_whitespace()) {
+            end += 1;
+        }
+        let arrow: String = chars[pos..end].iter().collect();
+        if !arrow.contains('>') && !arrow.contains('<') {
+            continue;
+        }
+        let a: String = chars[..pos].iter().collect();
+        let b: String = chars[end..].iter().collect();
+        let (a, b) = (unquote(&a), unquote(b.trim_start_matches(['+', '-', '*', '!'])));
+        if a.is_empty() || b.is_empty() {
+            continue;
+        }
+        let (from, to) = if arrow.starts_with('<') { (b, a) } else { (a, b) };
+        sk.node(&from, "InteractionLifeLine");
+        sk.node(&to, "InteractionLifeLine");
+        sk.edge(if arrow.contains("--") { "ReturnMessage" } else { "Message" }, &from, &to, text);
+    }
+    sk
+}
+
+// ----- activity -----------------------------------------------------------------
+
+enum Frame {
+    If(String, Vec<String>),
+    While(String),
+    Repeat(String),
+    Fork(String, Vec<String>),
+}
+
+/// Text inside the first pair of parentheses after `from`.
+fn paren(s: &str) -> String {
+    match (s.find('('), s.rfind(')')) {
+        (Some(a), Some(b)) if a < b => s[a + 1..b].split(") ").next().unwrap_or("").trim().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The label after `then (…)`, `is (…)`, `else (…)`.
+fn branch_label(s: &str, word: &str) -> String {
+    s.find(word).map(|i| paren(&s[i + word.len()..])).unwrap_or_default()
+}
+
+fn activity(lines: &[String]) -> Sketch {
+    let mut sk = Sketch::new("Activity Diagram", "Activity Diagram");
+    let mut n = 0;
+    let mut prev: Option<String> = None;
+    let mut label = String::new();
+    let mut stack: Vec<Frame> = vec![];
+    let mut add = |sk: &mut Sketch, elem: &str, name: &str| {
+        n += 1;
+        let key = format!("a{n}");
+        sk.node(&key, elem).name = name.to_string();
+        key
+    };
+    let connect = |sk: &mut Sketch, prev: &Option<String>, to: &str, label: &mut String| {
+        if let Some(p) = prev {
+            sk.edge("ControlFlow", p, to, label);
+        }
+        label.clear();
+    };
+    let mut pending_text: Option<String> = None;
+    for l in lines {
+        let t = l.trim();
+        if let Some(acc) = &mut pending_text {
+            acc.push('\n');
+            acc.push_str(t.trim_end_matches(';'));
+            if t.ends_with(';') || t.ends_with(']') || t.ends_with('|') || t.ends_with('>') || t.ends_with('/') || t.ends_with('}') {
+                let text = pending_text.take().unwrap();
+                let k = add(&mut sk, "ActivityAction", text.trim());
+                connect(&mut sk, &prev, &k, &mut label);
+                prev = Some(k);
+            }
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix(':') {
+            if rest.ends_with(';') || rest.ends_with(']') || rest.ends_with('|') || rest.ends_with('}') || rest.ends_with('>') || rest.ends_with('/') {
+                let text = rest.trim_end_matches([';', ']', '|', '}', '>', '/']).replace("\\n", "\n");
+                let k = add(&mut sk, "ActivityAction", text.trim());
+                connect(&mut sk, &prev, &k, &mut label);
+                prev = Some(k);
+            } else {
+                pending_text = Some(rest.to_string());
+            }
+            continue;
+        }
+        let low = t.to_ascii_lowercase();
+        if low == "start" {
+            let k = add(&mut sk, "InitialNode", "");
+            connect(&mut sk, &prev, &k, &mut label);
+            prev = Some(k);
+        } else if low == "stop" || low == "end" {
+            let k = add(&mut sk, "ActivityFinalNode", "");
+            connect(&mut sk, &prev, &k, &mut label);
+            prev = None;
+        } else if low == "kill" || low == "detach" {
+            prev = None;
+        } else if low.starts_with("if ") || low.starts_with("if(") {
+            let k = add(&mut sk, "DecisionNode", &paren(t));
+            connect(&mut sk, &prev, &k, &mut label);
+            label = branch_label(t, "then");
+            prev = Some(k.clone());
+            stack.push(Frame::If(k, vec![]));
+        } else if low.starts_with("elseif") || low.starts_with("else if") || low.starts_with("else") {
+            if let Some(Frame::If(d, ends)) = stack.last_mut() {
+                ends.extend(prev.take());
+                prev = Some(d.clone());
+                label = if low.starts_with("else") && !low.contains("if") { paren(t) } else { branch_label(t, "then") };
+            }
+        } else if low.starts_with("endif") || low.starts_with("end if") {
+            if let Some(Frame::If(_, mut ends)) = stack.pop() {
+                ends.extend(prev.take());
+                let m = add(&mut sk, "MergeNode", "");
+                for e in ends {
+                    sk.edge("ControlFlow", &e, &m, "");
+                }
+                prev = Some(m);
+                label.clear();
+            }
+        } else if low.starts_with("while") {
+            let k = add(&mut sk, "DecisionNode", &paren(t));
+            connect(&mut sk, &prev, &k, &mut label);
+            label = branch_label(t, " is");
+            prev = Some(k.clone());
+            stack.push(Frame::While(k));
+        } else if low.starts_with("endwhile") || low.starts_with("end while") {
+            if let Some(Frame::While(d)) = stack.pop() {
+                connect(&mut sk, &prev, &d, &mut label);
+                label = paren(t);
+                prev = Some(d);
+            }
+        } else if low.starts_with("repeat while") || low.starts_with("repeatwhile") {
+            if let Some(Frame::Repeat(r)) = stack.pop() {
+                let d = add(&mut sk, "DecisionNode", &paren(t));
+                connect(&mut sk, &prev, &d, &mut label);
+                sk.edge("ControlFlow", &d, &r, &branch_label(t, " is"));
+                label = branch_label(t, "not");
+                prev = Some(d);
+            }
+        } else if low == "repeat" || low.starts_with("repeat ") || low.starts_with("repeat:") {
+            let k = add(&mut sk, "MergeNode", "");
+            connect(&mut sk, &prev, &k, &mut label);
+            prev = Some(k.clone());
+            stack.push(Frame::Repeat(k));
+        } else if low == "fork" || low == "split" {
+            let k = add(&mut sk, "ForkNode", "");
+            connect(&mut sk, &prev, &k, &mut label);
+            prev = Some(k.clone());
+            stack.push(Frame::Fork(k, vec![]));
+        } else if low.starts_with("fork again") || low.starts_with("split again") {
+            if let Some(Frame::Fork(f, ends)) = stack.last_mut() {
+                ends.extend(prev.take());
+                prev = Some(f.clone());
+            }
+        } else if low.starts_with("end fork") || low.starts_with("end split") || low.starts_with("end merge") || low.starts_with("endfork") {
+            if let Some(Frame::Fork(_, mut ends)) = stack.pop() {
+                ends.extend(prev.take());
+                let j = add(&mut sk, "JoinNode", "");
+                for e in ends {
+                    sk.edge("ControlFlow", &e, &j, "");
+                }
+                prev = Some(j);
+            }
+        } else if let Some(rest) = low.strip_prefix("->") {
+            label = t[t.len() - rest.len()..].trim().trim_end_matches(';').to_string();
+        }
+    }
+    sk
+}
+
+// ----- ER -----------------------------------------------------------------------
+
+fn er(lines: &[String]) -> Sketch {
+    let mut sk = Sketch::new("Entity Relationship Diagram", "Entity Relationship Diagram");
+    let mut open: Option<String> = None;
+    for l in lines {
+        let t = l.trim();
+        if let Some(key) = open.clone() {
+            if t.starts_with('}') {
+                open = None;
+            } else if !t.starts_with("--") && !t.starts_with("==") {
+                let col = t.trim_start_matches(['*', '+', '#', '-', '~']).trim();
+                let pk = t.starts_with('*');
+                let n = sk.node(&key, "DBTable");
+                if !n.body.is_empty() {
+                    n.body.push('\n');
+                }
+                n.body.push_str(col);
+                if pk && !col.contains("PK") {
+                    n.body.push_str(" PK");
+                }
+            }
+            continue;
+        }
+        let word = t.split_whitespace().next().unwrap_or("");
+        if word == "entity" || word == "class" || word == "table" {
+            let (key, name, _, opens) = declaration(&t[word.len()..]);
+            sk.node(&key, "DBTable").name = name;
+            if opens {
+                open = Some(key);
+            }
+            continue;
+        }
+        let (main, label) = match t.find(':') {
+            Some(i) => (&t[..i], unquote(&t[i + 1..])),
+            None => (t, String::new()),
+        };
+        let parts: Vec<&str> = main.split_whitespace().collect();
+        if parts.len() == 3 && parts[1].len() >= 4 && (parts[1].contains("--") || parts[1].contains("..")) {
+            let rel = parts[1];
+            let (lc, rc) = (&rel[..2], &rel[rel.len() - 2..]);
+            let elem = match (lc.contains('}'), rc.contains('{')) {
+                (false, false) => "OneToOneRelationship",
+                (false, true) => "OneToManyRelationship",
+                (true, false) => "ManyToOneRelationship",
+                (true, true) => "ManyToManyRelationship",
+            };
+            let a = unquote(parts[0]);
+            let b = unquote(parts[2]);
+            sk.node(&a, "DBTable");
+            sk.node(&b, "DBTable");
+            sk.edge(elem, &a, &b, &label);
+        }
+    }
+    sk
+}
+
+// ----- mind map -----------------------------------------------------------------
+
+fn mind(lines: &[String]) -> Sketch {
+    let mut sk = Sketch::new("Mind Map", "Mind Map Diagram");
+    let mut stack: Vec<(usize, String)> = vec![];
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim();
+        let depth = t.chars().take_while(|c| matches!(c, '*' | '+' | '-' | '#')).count();
+        if depth == 0 {
+            continue;
+        }
+        let text = t[depth..].trim_start_matches(['_', ':']).trim().trim_end_matches(';').to_string();
+        let key = format!("m{i}");
+        sk.node(&key, "MindMapNode").name = text;
+        while stack.last().is_some_and(|(d, _)| *d >= depth) {
+            stack.pop();
+        }
+        if let Some((_, p)) = stack.last() {
+            let p = p.clone();
+            sk.edge("MindConnector", &p, &key, "");
+        }
+        stack.push((depth, key));
+    }
+    sk
+}
+
+// ----- export -------------------------------------------------------------------
+
+fn alias(n: &Node) -> String {
+    format!("N{}", n.id)
+}
+
+fn one_line(s: &str) -> String {
+    s.replace('\n', "\\n").replace('"', "'")
+}
+
+pub fn export(d: &Diagram, cat: &Catalog) -> String {
+    let shape = |n: &Node| cat.spec(&n.elem).shape();
+    let classifiers = d.nodes.iter().filter(|n| shape(n) == Shape::Classifier).count();
+    let body = match d.kind.as_str() {
+        "Sequence Diagram" => sequence_out(d, cat),
+        "State Machine Diagram" => state_out(d, cat),
+        "Entity Relationship Diagram" => er_out(d),
+        "Mind Map Diagram" => return mind_out(d),
+        "Use Case Diagram" => generic_out(d, cat, true),
+        _ if d.kind == "Class Diagram" || classifiers * 2 > d.nodes.len() => class_out(d, cat),
+        _ => generic_out(d, cat, false),
+    };
+    format!("@startuml\ntitle {}\n{body}@enduml\n", one_line(&d.name))
+}
+
+fn class_out(d: &Diagram, cat: &Catalog) -> String {
+    let mut s = String::new();
+    let is_class = |n: &Node| cat.spec(&n.elem).shape() == Shape::Classifier;
+    for n in d.nodes.iter().filter(|n| is_class(n)) {
+        let word = match n.elem.as_str() {
+            "InterfaceClass" => "interface",
+            "Enumeration" => "enum",
+            _ if n.stereotype == "abstract" => "abstract class",
+            _ => "class",
+        };
+        let stereo = if n.stereotype.is_empty() || n.stereotype == "abstract" { String::new() } else { format!(" <<{}>>", n.stereotype) };
+        let (attrs, ops) = members(&n.body);
+        let _ = write!(s, "{word} {} as {}{stereo}", quoted(&one_line(&n.name)), alias(n));
+        if attrs.is_empty() && ops.is_empty() {
+            s.push('\n');
+        } else {
+            s.push_str(" {\n");
+            for a in &attrs {
+                let _ = writeln!(s, "  {{field}} {a}");
+            }
+            if !ops.is_empty() {
+                s.push_str("  --\n");
+            }
+            for o in &ops {
+                let _ = writeln!(s, "  {{method}} {o}");
+            }
+            s.push_str("}\n");
+        }
+    }
+    for e in &d.edges {
+        let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
+        if !is_class(a) || !is_class(b) {
+            continue;
+        }
+        let fl = if e.from_label.is_empty() { String::new() } else { format!(" {}", quoted(&e.from_label)) };
+        let tl = if e.to_label.is_empty() { String::new() } else { format!("{} ", quoted(&e.to_label)) };
+        let name = if e.name.is_empty() { String::new() } else { format!(" : {}", one_line(&e.name)) };
+        let _ = writeln!(s, "{}{fl} {} {tl}{}{name}", alias(a), class_arrow_text(Rel::of(&e.elem, cat)), alias(b));
+    }
+    s
+}
+
+fn generic_out(d: &Diagram, cat: &Catalog, use_case: bool) -> String {
+    let mut s = String::new();
+    for n in &d.nodes {
+        let spec = cat.spec(&n.elem);
+        let word = match spec.shape() {
+            Shape::Actor | Shape::Person => "actor",
+            Shape::Ellipse | Shape::DashedEllipse if use_case || n.elem.contains("UseCase") => "usecase",
+            Shape::Cylinder | Shape::StoredData | Shape::Pipe => "database",
+            Shape::Node3D => "node",
+            Shape::Component => "component",
+            Shape::Package | Shape::Frame => "package",
+            Shape::Hexagon => "hexagon",
+            Shape::Circle | Shape::Ellipse | Shape::InitialDot | Shape::Bullseye | Shape::EventStart | Shape::EventEnd | Shape::EventIntermediate => "circle",
+            Shape::Text => "label",
+            _ => "rectangle",
+        };
+        let name = if n.name.is_empty() { spec.label.clone() } else { n.name.clone() };
+        let stereo = if n.stereotype.is_empty() { String::new() } else { format!(" <<{}>>", n.stereotype) };
+        let _ = writeln!(s, "{word} {} as {}{stereo}{}", quoted(&one_line(&name)), alias(n), if word == "package" { " {\n}" } else { "" });
+    }
+    for e in &d.edges {
+        let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
+        let rel = Rel::of(&e.elem, cat);
+        let (arrow, label) = match rel {
+            Rel::Include => ("..>", "<<include>>".to_string()),
+            Rel::Extend => ("..>", "<<extend>>".to_string()),
+            _ => (class_arrow_text(rel), one_line(&e.name)),
+        };
+        let label = if label.is_empty() { String::new() } else { format!(" : {label}") };
+        let _ = writeln!(s, "{} {arrow} {}{label}", alias(a), alias(b));
+    }
+    s
+}
+
+fn sequence_out(d: &Diagram, cat: &Catalog) -> String {
+    let mut s = String::new();
+    let mut people: Vec<&Node> = d.nodes.iter().filter(|n| cat.spec(&n.elem).shape() == Shape::Lifeline || d.edges.iter().any(|e| e.from == n.id || e.to == n.id)).collect();
+    people.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+    for n in &people {
+        let word = if n.stereotype == "actor" || n.elem.contains("Actor") { "actor" } else { "participant" };
+        let _ = writeln!(s, "{word} {} as {}", quoted(&one_line(&n.name)), alias(n));
+    }
+    for e in &d.edges {
+        let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
+        let arrow = if e.elem.contains("Return") || Rel::of(&e.elem, cat) == Rel::Dependency { "-->" } else { "->" };
+        let _ = writeln!(s, "{} {arrow} {} : {}", alias(a), alias(b), one_line(&e.name));
+    }
+    s
+}
+
+fn state_out(d: &Diagram, cat: &Catalog) -> String {
+    let mut s = String::new();
+    let point = |n: &Node| matches!(cat.spec(&n.elem).shape(), Shape::InitialDot | Shape::Bullseye);
+    for n in d.nodes.iter().filter(|n| !point(n)) {
+        let tag = match n.elem.as_str() {
+            "Choice" | "Junction" => " <<choice>>",
+            "Fork" => " <<fork>>",
+            "Join" => " <<join>>",
+            _ => "",
+        };
+        if tag.is_empty() {
+            let _ = writeln!(s, "state {} as {}", quoted(&one_line(&n.name)), alias(n));
+        } else {
+            let _ = writeln!(s, "state {}{tag}", alias(n));
+        }
+        for l in n.body.lines().filter(|l| !l.trim().is_empty() && l.trim() != "--") {
+            let _ = writeln!(s, "{} : {}", alias(n), l.trim());
+        }
+    }
+    for e in &d.edges {
+        let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
+        let fa = if point(a) { "[*]".to_string() } else { alias(a) };
+        let fb = if point(b) { "[*]".to_string() } else { alias(b) };
+        let name = if e.name.is_empty() { String::new() } else { format!(" : {}", one_line(&e.name)) };
+        let _ = writeln!(s, "{fa} --> {fb}{name}");
+    }
+    s
+}
+
+fn er_out(d: &Diagram) -> String {
+    let mut s = String::new();
+    for n in &d.nodes {
+        let _ = writeln!(s, "entity {} as {} {{", quoted(&one_line(&n.name)), alias(n));
+        for l in n.body.lines().map(str::trim).filter(|l| !l.is_empty() && *l != "--") {
+            let pk = l.contains("PK");
+            let l = l.replace(" PK", "");
+            let _ = writeln!(s, "  {}{l}", if pk { "* " } else { "" });
+        }
+        s.push_str("}\n");
+    }
+    for e in &d.edges {
+        let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
+        let rel = match e.elem.as_str() {
+            "OneToManyRelationship" => "||--o{",
+            "ManyToOneRelationship" => "}o--||",
+            "ManyToManyRelationship" => "}o--o{",
+            _ => "||--||",
+        };
+        let name = if e.name.is_empty() { String::new() } else { format!(" : {}", one_line(&e.name)) };
+        let _ = writeln!(s, "{} {rel} {}{name}", alias(a), alias(b));
+    }
+    s
+}
+
+fn mind_out(d: &Diagram) -> String {
+    let mut s = String::from("@startmindmap\n");
+    let roots: Vec<u64> = d.nodes.iter().filter(|n| !d.edges.iter().any(|e| e.to == n.id)).map(|n| n.id).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut todo: Vec<(u64, usize)> = roots.iter().rev().map(|&r| (r, 1)).collect();
+    while let Some((id, depth)) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(n) = d.node(id) {
+            let _ = writeln!(s, "{} {}", "*".repeat(depth), n.name.replace('\n', " "));
+        }
+        let kids: Vec<u64> = d.edges.iter().filter(|e| e.from == id).map(|e| e.to).collect();
+        for k in kids.into_iter().rev() {
+            todo.push((k, depth + 1));
+        }
+    }
+    s.push_str("@endmindmap\n");
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_class_and_use_case() {
+        let s = &import("@startuml\nabstract class Shape {\n  - x : int\n  + area() : double\n}\ninterface Drawable\nShape <|-- Circle\nShape ..|> Drawable\n@enduml").unwrap()[0];
+        assert_eq!(s.kind, "Class Diagram");
+        assert_eq!(s.nodes[0].body, "- x : int\n--\n+ area() : double");
+        assert_eq!(s.nodes[1].elem, "InterfaceClass");
+        assert_eq!((s.edges[0].from.as_str(), s.edges[0].elem.as_str()), ("Circle", "Generalization"));
+        assert_eq!(s.edges[1].elem, "Realization");
+        let s = &import("@startuml\nactor Customer\nusecase \"Check out\" as CO\nCustomer --> CO\nCO .> (Pay) : <<include>>\n@enduml").unwrap()[0];
+        assert_eq!(s.kind, "Use Case Diagram");
+        assert_eq!(s.nodes.len(), 3);
+        assert_eq!(s.edges[1].elem, "Include");
+    }
+
+    #[test]
+    fn reads_sequence_and_activity() {
+        let s = &import("@startuml\nparticipant Alice\nAlice -> Bob : hello\nBob --> Alice : hi\n@enduml").unwrap()[0];
+        assert_eq!((s.kind.as_str(), s.nodes.len(), s.edges.len()), ("Sequence Diagram", 2, 2));
+        let s = &import("@startuml\nstart\n:Read;\nif (ok?) then (yes)\n  :Use;\nelse (no)\n  :Fix;\nendif\nstop\n@enduml").unwrap()[0];
+        assert_eq!(s.kind, "Activity Diagram");
+        // start, read, decision, use, fix, merge, stop
+        assert_eq!(s.nodes.len(), 7);
+        assert!(s.edges.iter().any(|e| e.name == "yes") && s.edges.iter().any(|e| e.name == "no"));
+    }
+}

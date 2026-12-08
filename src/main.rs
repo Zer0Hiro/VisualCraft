@@ -2,6 +2,8 @@
 
 mod app;
 mod catalog;
+mod interop;
+mod layout;
 mod model;
 mod render;
 mod sample;

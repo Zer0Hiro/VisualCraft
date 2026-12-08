@@ -1,0 +1,76 @@
+//! Automatic placement: layers that follow the connectors (parents above children).
+//! Used by Arrange > Tidy up layout and when importing files that carry no positions.
+
+use crate::catalog::{Catalog, Head, Kind, Shape};
+use crate::model::{snap, Diagram};
+use crate::shapes;
+use eframe::egui::Pos2;
+use std::collections::HashMap;
+
+const GAP_X: f32 = 60.0;
+const GAP_Y: f32 = 80.0;
+
+/// Shapes the layered layout may move: not containers and not lifelines.
+pub fn movable(d: &Diagram, cat: &Catalog) -> Vec<u64> {
+    d.nodes
+        .iter()
+        .filter(|n| {
+            let s = cat.spec(&n.elem).shape();
+            !shapes::is_container(s) && s != Shape::Lifeline
+        })
+        .map(|n| n.id)
+        .collect()
+}
+
+/// New top-left corners for `ids`, in layers starting at `origin`, snapped to `grid`.
+/// Within a layer shapes keep their current left-to-right order.
+pub fn layered(d: &Diagram, cat: &Catalog, ids: &[u64], origin: Pos2, grid: f32) -> Vec<(u64, f32, f32)> {
+    // Edges as (upper, lower). Inheritance-like arrows point at the parent, which goes on top.
+    let links: Vec<(u64, u64)> = d
+        .edges
+        .iter()
+        .filter(|e| ids.contains(&e.from) && ids.contains(&e.to) && e.from != e.to)
+        .map(|e| match cat.spec(&e.elem).kind {
+            Kind::Edge(s) if s.head == Head::Hollow => (e.to, e.from),
+            _ => (e.from, e.to),
+        })
+        .collect();
+    let mut level: HashMap<u64, usize> = ids.iter().map(|&id| (id, 0)).collect();
+    for _ in 0..ids.len() {
+        let mut changed = false;
+        for &(a, b) in &links {
+            let want = level[&a] + 1;
+            if want > level[&b] && want < ids.len() {
+                level.insert(b, want);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut rows: Vec<Vec<u64>> = vec![];
+    for &id in ids {
+        let l = level[&id];
+        if rows.len() <= l {
+            rows.resize(l + 1, vec![]);
+        }
+        rows[l].push(id);
+    }
+    let rect = |id: u64| d.node(id).map(|n| n.rect).unwrap_or_default();
+    for row in &mut rows {
+        row.sort_by(|a, b| rect(*a)[0].total_cmp(&rect(*b)[0]));
+    }
+    let mut placed = vec![];
+    let mut y = origin.y;
+    for row in &rows {
+        let mut x = origin.x;
+        let h = row.iter().map(|&id| rect(id)[3]).fold(0.0, f32::max);
+        for &id in row {
+            placed.push((id, snap(x, grid), snap(y, grid)));
+            x += rect(id)[2] + GAP_X;
+        }
+        y += h + GAP_Y;
+    }
+    placed
+}

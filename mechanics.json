@@ -107,6 +107,13 @@
       "source": "v.brd.av.a()[Ljava/lang/String;"
     },
     {
+      "name": "zoom_label",
+      "group": "view",
+      "value": "(int)(zoom * 100) + \"%\"",
+      "unit": "truncated percent",
+      "source": "v.bpx.c bytecode 16-37: ldc2_w 100.0, dmul, d2i, StringBuilder.append(I), append(\"%\")"
+    },
+    {
       "name": "class_default_size",
       "group": "shapes",
       "value": "80x40",

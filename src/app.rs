@@ -2026,7 +2026,7 @@ impl App {
                             self.zoom_step(false);
                         }
                         let (_, zoom) = self.view_state();
-                        if ui.small_button(format!("{:.0}%", zoom * 100.0)).on_hover_text("Fit diagram (Ctrl 1)").clicked() {
+                        if ui.small_button(format!("{}%", (zoom * 100.0) as i32)).on_hover_text("Fit diagram (Ctrl 1)").clicked() {
                             self.fit_view();
                         }
                         if ui.small_button(" + ").on_hover_text("Zoom in (Ctrl +)").clicked() {

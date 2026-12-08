@@ -26,6 +26,8 @@ Machine-readable copy: `mechanics.json` (the tests check the code against it).
 | Fit to window | `min(viewW/w, viewH/h)` | `v.boo.p.a(Ljava/awt/geom/Rectangle2D;)V` | z = viewW/w; if h*z > viewH then z = viewH/h; centre; no 100 % cap |
 | Fit padding | w/20, h/20 per side | `v.boo.p.d()V` | `setFrame(x-w/20, y-h/20, w+2w/20, h+2h/20)` before fitting |
 | Zoom presets | 800 to 25 % | `v.brd.av.a()[String` | 800, 500, 200, 150, 100, 75, 50, 25 % |
+| Zoom shown as | `(int)(zoom * 100) + "%"` | vpplatform `v.bpx.c` bytecode 16-37 (`ldc2_w 100.0; dmul; d2i; append(I); append("%")`) | cut off, not rounded: 0.519 shows 51 % |
+| Zoom typed in | strip "%", whole number / 100 | `v.bpx.d.actionPerformed` bytecode 104-146 (`replaceAll("%",""); parseInt; i2d; ddiv 100.0`) | "Page", "Width" and "Height" pick a fit instead; anything else logs "wrong SelectedItem" |
 
 ### Sequence diagrams from a .vpp (read from the saved file)
 

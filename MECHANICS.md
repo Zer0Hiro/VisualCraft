@@ -50,6 +50,37 @@ when its name or compartments need more room.
 | BMM asset | 120x50 | BMMAsset definition |
 | BMM influencer / influencing organization | 240x60 | BMM definitions |
 
+## Confirmed in the original's own saved project
+
+The sample project that ships with the original (`Application/resources/BaggageSchemas.vpp`)
+stores the values the code above sets, which cross-checks the decompiled defaults:
+
+| Stored in its class diagram | Value | Matches |
+|---|---|---|
+| `gridWidth` / `gridHeight` | 10 / 10 | grid size |
+| `alignToGrid` / `gridVisible` | F / F | snap and grid off by default |
+| `gridColor` | 192,192,192 | light grey grid |
+| Class shapes `width` x `height` | 80 x 40 | Class creation size (`v.dkf.au`) |
+| Class `background` | 122,207,245 | default shape fill (`v.ddg.r.<clinit>`) |
+| Font | Dialog 11 | default font |
+
+A test (`vpp::tests::reads_installed_sample_project`) opens that file and checks the class
+shapes against VisualCraft's catalog size.
+
+## Project file rules (.vpp, opened read-only)
+
+- The file is a SQLite database. Diagrams are rows of `DIAGRAM`, shapes and connectors rows of
+  `DIAGRAM_ELEMENT`, model data rows of `MODEL_ELEMENT`; each row's `DEFINITION` is text of the
+  form `ID:"name":Type { key=value; ... }`.
+- Shape types (`SHAPE_TYPE`) use the same names as VisualCraft's catalog (every type in the
+  sample is known).
+- `x`, `y`, `width`, `height` are the shape's box; a shape inside a container (`PARENT_ID`) is
+  stored relative to it, so positions are added up the parent chain.
+- A connector has `_fromShape=<diagram:shape>` and `_toShape=<diagram:shape>`; connectors are
+  ordered by their `y` so sequence messages keep their top-to-bottom order.
+- Class members are `MODEL_ELEMENT` rows (Attribute, Operation, DBColumn, EnumerationLiteral)
+  whose `PARENT_ID` is the class; stereotypes are references to `Stereotype` rows.
+
 ## Read from the shipped files
 
 | Value | Ours | Source |

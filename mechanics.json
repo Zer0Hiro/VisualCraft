@@ -212,6 +212,20 @@
    "source": "original resources/diagram_palette_tooltip/*.xml after removing outdated element kinds (tools/gen_catalog.py)"
   },
   {
+   "name": "vpp_child_coordinates",
+   "group": "files",
+   "value": "relative to container",
+   "unit": "rule",
+   "source": "observed in the original's shipped BaggageSchemas.vpp: a UseCase at x=60 inside a System at x=128 (DIAGRAM_ELEMENT.PARENT_ID)"
+  },
+  {
+   "name": "vpp_saved_class_size",
+   "group": "files",
+   "value": "80x40",
+   "unit": "diagram units",
+   "source": "BaggageSchemas.vpp class shapes width=80 height=40, background 122,207,245, gridWidth=10, alignToGrid=F, gridVisible=F; confirms v.dkf.au and v.ddg.r defaults"
+  },
+  {
    "name": "pool_default_size",
    "group": "shapes",
    "value": "640x180",

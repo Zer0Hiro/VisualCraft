@@ -255,6 +255,9 @@ mod tests {
         let class = sketches.iter().find(|s| s.kind == "Class Diagram").unwrap();
         assert_eq!(class.nodes.len(), 3);
         assert!(class.nodes.iter().any(|n| n.name == "Controller" && n.rect == Some([94.0, 75.0, 80.0, 40.0])));
+        // The original saved its class shapes at the creation size VisualCraft uses.
+        let size = crate::catalog::Catalog::load().spec("Class").size;
+        assert!(class.nodes.iter().all(|n| n.rect.is_some_and(|r| r[2] == size.x && r[3] == size.y)));
         let activity = sketches.iter().find(|s| s.kind == "Activity Diagram").unwrap();
         assert!(!activity.edges.is_empty());
     }

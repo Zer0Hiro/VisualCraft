@@ -245,7 +245,7 @@ pub fn edge_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     }
     let routed = e.route.len() >= 2 || e.from == e.to;
     let square = |pts: Vec<Pos2>| if routed { orthogonal(pts) } else { elbow(a.rect(), b.rect()) };
-    Some(match d.connectors {
+    Some(match e.style.unwrap_or(d.connectors) {
         ConnectorStyle::Oblique => pts,
         ConnectorStyle::Rectilinear => square(pts),
         ConnectorStyle::RoundRectilinear => rounded(&square(pts)),

@@ -373,7 +373,10 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
                 continue;
             }
             let name = def.name.clone().unwrap_or_else(|| model_name(&s(e, "MODEL_ELEMENT_ID")));
-            sk.edge(&s(e, "SHAPE_TYPE"), &from, &to, &name).route = def.fields.get("_points").map(|v| route(v)).unwrap_or_default();
+            let edge = sk.edge(&s(e, "SHAPE_TYPE"), &from, &to, &name);
+            edge.route = def.fields.get("_points").map(|v| route(v)).unwrap_or_default();
+            // A connector's own `connectorStyle`; 3 ("Follow Diagram") and unknown numbers follow the diagram.
+            edge.style = def.fields.get("connectorStyle").and_then(|v| v.trim_matches('"').parse().ok()).and_then(crate::model::ConnectorStyle::from_vpp);
         }
         out.push(sk);
     }
@@ -406,6 +409,9 @@ mod tests {
     fn reads_routes_and_inline_members() {
         assert_eq!(route("\"233,164;233,720;1068,720;436,0;\""), vec![[233.0, 164.0], [233.0, 720.0], [1068.0, 720.0], [436.0, 0.0]]);
         assert!(route("\"5,5;\"").is_empty());
+        // Per-connector styles: 0 Rectilinear overrides the diagram, 3 follows it.
+        assert_eq!(crate::model::ConnectorStyle::from_vpp(0), Some(crate::model::ConnectorStyle::Rectilinear));
+        assert_eq!(crate::model::ConnectorStyle::from_vpp(3), None);
         let kids = inline_children("(\n{a1:\"RED\":EnumerationLiteral {\n\tx=1;\n}}, \n{b2:\"size\":Attribute {\n\ttype=\"int\";\n\tnote=\"{not a child}\";\n}}\n)");
         let got: Vec<(String, String)> = kids.iter().map(|(t, d)| (t.clone(), d.name.clone().unwrap_or_default())).collect();
         assert_eq!(got, vec![("EnumerationLiteral".into(), "RED".into()), ("Attribute".into(), "size".into())]);

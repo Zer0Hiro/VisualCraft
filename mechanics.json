@@ -387,6 +387,20 @@
       "source": "lib01.jar v.cpl.d static initializer (3 = per-connector Follow Diagram); read from DIAGRAM.DEFINITION connectorStyle in .vpp files"
     },
     {
+      "name": "connector_style_follow_diagram",
+      "group": "connectors",
+      "value": 3,
+      "unit": "per-connector connectorStyle meaning 'use the diagram's style'",
+      "source": "vpplatform.jar v.crs.aob.a(JMenu,String,v.cdd.b) bytecode 55-74: menu item (value 3, \"Follow Diagram\", StyleUseDefault); 0/1/2/4/5 at 78-189; connector value from v.cor.fm.o()"
+    },
+    {
+      "name": "line_jumps_hidden_for_curve",
+      "group": "connectors",
+      "value": 2,
+      "unit": "connector style that hides Line Jumps",
+      "source": "vpplatform.jar v.crs.aob.a(JMenu,String,v.cdd.b) bytecode 193-210: if style==2 or diagram v.cor.ir.ce()==2 skip Line Jumps (Follow 4, Off 0, Arc 1, Gap 2, Square 3); VisualCraft has no line jumps"
+    },
+    {
       "name": "connector_route_rule",
       "group": "connectors",
       "value": "first and middle _points offset from start shape top-left; last from end shape top-left",

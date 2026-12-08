@@ -152,6 +152,9 @@ pub struct Edge {
     /// How far the name, start-end text and end-end text were dragged from their usual spots.
     #[serde(default, skip_serializing_if = "no_offsets")]
     pub label_offsets: [[f32; 2]; 3],
+    /// This connector's own style; None follows the diagram (the original's "Follow Diagram", 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<ConnectorStyle>,
 }
 
 fn no_offsets(o: &[[f32; 2]; 3]) -> bool {
@@ -249,7 +252,7 @@ mod tests {
         for id in [2, 3] {
             d.nodes.push(Node { id, elem: "Class".into(), name: "A".into(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, 10.0, 10.0], fill: None, props: vec![] });
         }
-        d.edges.push(Edge { id: 4, elem: "Association".into(), from: 2, to: 3, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default() });
+        d.edges.push(Edge { id: 4, elem: "Association".into(), from: 2, to: 3, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default(), style: None });
         d.remove(&[2]);
         assert!(d.edges.is_empty());
         assert_eq!(d.nodes.len(), 1);

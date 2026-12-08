@@ -587,7 +587,7 @@ impl App {
         self.checkpoint();
         let id = self.project.new_id();
         if let Some(d) = self.diagram_mut() {
-            d.edges.push(Edge { id, elem: elem.into(), from, to, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default() });
+            d.edges.push(Edge { id, elem: elem.into(), from, to, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default(), style: None });
         }
         self.last_connector.insert(kind, elem.into());
         self.sel = vec![id];
@@ -1796,6 +1796,22 @@ impl App {
         let mut doc = edge.doc.clone();
         let r = ui.add(egui::TextEdit::multiline(&mut doc).desired_rows(3).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.update_edge(id, |e| e.doc = doc));
+        ui.add_space(6.0);
+        // Like the original's per-connector menu: "Follow Diagram" first, then the five styles.
+        ui.label("Style");
+        let current = self.diagram().and_then(|d| d.edges.iter().find(|e| e.id == id)).and_then(|e| e.style);
+        let mut style = current;
+        let name = |s: Option<model::ConnectorStyle>| s.map_or("Follow Diagram", |s| s.label());
+        egui::ComboBox::from_id_salt(("edge-style", id)).selected_text(name(style)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+            ui.selectable_value(&mut style, None, name(None));
+            for s in model::ConnectorStyle::ALL {
+                ui.selectable_value(&mut style, Some(s), s.label());
+            }
+        });
+        if style != current {
+            self.checkpoint();
+            self.update_edge(id, |e| e.style = style);
+        }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui.button("Reverse direction").clicked() {
@@ -2562,7 +2578,7 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
             let dot = |id: u64, x: f32| Node { id, elem: "Gate".into(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [x - 1.0, -1.0, 2.0, 2.0], fill: None, props: vec![] };
             let d = Diagram {
                 nodes: vec![dot(1, 0.0), dot(2, r.width())],
-                edges: vec![Edge { id: 3, elem: spec.id.clone(), from: 1, to: 2, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default() }],
+                edges: vec![Edge { id: 3, elem: spec.id.clone(), from: 1, to: 2, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default(), style: None }],
                 ..Diagram::new(0, String::new(), String::new())
             };
             render::edge_items(&d, &d.edges[0], icon_catalog(), pal, &mut items);

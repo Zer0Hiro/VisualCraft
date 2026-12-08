@@ -181,8 +181,17 @@ From vpplatform.jar:
   connector never starts or ends in empty space.
 - The diagram's `connectorStyle` picks how connectors are drawn. lib01.jar `v.cpl.d` static
   init lists 0 Rectilinear, 1 Oblique, 2 Curve, 4 Round Oblique and 5 Round Rectilinear; 3 is
-  the per-connector "Follow diagram" setting. Line jumps and per-connector overrides are not
-  copied.
+  the per-connector "Follow diagram" setting. Line jumps are not copied.
+- The per-connector style menu is vpplatform.jar `v.crs.aob.a(JMenu, String, v.cdd.b)`.
+  Bytecode 55-189 adds "Follow Diagram" (3, `StyleUseDefault`), Rectilinear 0, Oblique 1,
+  Curve 2, Round Oblique 4 and Round Rectilinear 5, reading the connector's own value through
+  `v.cor.fm.o()`. Bytecode 193-210 shows the Line Jumps items (Follow Diagram 4, Off 0, Arc 1,
+  Gap 2, Square 3) only when neither the connector nor its diagram (`v.cor.ir.ce()`) uses
+  Curve (2). Bytecode 366-438 adds Caption Orientation the same way.
+- In a .vpp, each connector may carry its own `connectorStyle`. The person's G11_Assignment2.vpp
+  has 69 connectors set to 0 (Rectilinear) while every diagram is 1 (Oblique). VisualCraft
+  reads this per connector, treats 3 or a missing value as "follow the diagram", and offers
+  the same choice under Style in a connector's properties.
 - Connector texts (name, start-end text, far-end text) can be dragged away. VisualCraft keeps
   the offset and, while the connector is selected, draws a dashed line from each moved text back
   to its home spot. This follows the person's screenshot of the original's «include» label; the

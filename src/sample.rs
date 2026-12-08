@@ -43,7 +43,7 @@ impl<'a> Builder<'a> {
             from_label: labels.0.into(),
             to_label: labels.1.into(),
             route: vec![],
-            label_offsets: Default::default(),
+            label_offsets: Default::default(), style: None,
         });
     }
     fn finish(self) {

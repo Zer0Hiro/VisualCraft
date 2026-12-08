@@ -224,6 +224,8 @@ pub struct SEdge {
     pub to_label: String,
     /// See `Edge::route`.
     pub route: Vec<[f32; 2]>,
+    /// See `Edge::style`.
+    pub style: Option<crate::model::ConnectorStyle>,
 }
 
 impl Sketch {
@@ -340,6 +342,7 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                 from_label: e.from_label.clone(),
                 to_label: e.to_label.clone(),
                 route: e.route.clone(),
+                style: e.style,
                 label_offsets: Default::default(),
             });
         }

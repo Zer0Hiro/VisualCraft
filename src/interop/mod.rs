@@ -9,6 +9,7 @@ mod mermaid;
 mod plantuml;
 mod sqlite;
 mod vpp;
+pub mod vpp_write;
 mod notes;
 mod xml;
 mod xmi;

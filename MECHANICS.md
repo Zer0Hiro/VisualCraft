@@ -38,6 +38,17 @@ Machine-readable copy: `mechanics.json` (the tests check the code against it).
 | Lifeline stereotypes | boundary, control, entity (and system) are built in for InteractionLifeLine, all with `iconPath=""`, so the icons are drawn in code | vpplatform.jar `stereotype/.defaultStereotype.xml` lines 63, 549-551 |
 | Lifeline heads | a lifeline stereotyped boundary/control/entity is drawn with that icon as its 35 px head, name in the 15 px below | lifeline model `stereotypes=(...)`, caption `@y=35 @height=15` |
 
+### Writing .vpp (checked by opening written files in the original)
+
+| Rule | Value | Source |
+|---|---|---|
+| Project header must have `Child` (properties, teamwork, uimodel) | the reader walks it without a null check | lib01.jar `v.cnm.x.a(cij.du, cnl.b)` (NullPointerException at line 682 without it) |
+| Project settings read on open | `defaultInteractionLifeLinesPresentationOption` (int, no fallback), `documentationType` (one character, `charAt(0)`; saved as `\u{1}`), plus the others written in `vpp_write::project_def` | lib01.jar `v.cnm.s.a(cnl.b, cij.du, boolean, cij.br)` lines 191-196 |
+| Names need a caption box | `_captionUIModel` with `@side` 12 header, 6 centred, 4 below, 1 free, 7 hidden | a saved project's shapes; without it the original draws no names |
+| Association `aggregationKind` | 65 none, 66 shared (hollow diamond), 67 composite (filled) | the original's drawing of written files |
+| Nested shapes | child gets `_parent=<diagram:container>`, PARENT_ID and coordinates from the container's top-left; the container lists `ContainedDiagramElements`; every shape stays in the diagram's `Child` list | a saved project's use case diagram; without nesting the system box covers its use cases |
+| Member visibility codes | 71 public, 66 private, 68 protected, 67 package (65 unspecified) | 71/66 from a saved project; 68/67 estimated from the letter sequence |
+
 ### Mouse wheel (decompiled)
 
 | What | Value | Where in the original | Rule |

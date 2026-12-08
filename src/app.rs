@@ -90,6 +90,8 @@ enum Picked {
     Save(Pending),
     /// Write this text (SVG drawing or another diagram format) there.
     Write(String),
+    /// Write the whole project there as a Visual Paradigm project.
+    Vpp,
     Png,
 }
 
@@ -446,6 +448,13 @@ impl App {
                     Err(e) => format!("Couldn't export: {e}"),
                 }
             }
+            Picked::Vpp => {
+                let path = if path.extension().is_none() { path.with_extension("vpp") } else { path };
+                self.status = match interop::vpp_write::write(&self.project, &self.cat, &path) {
+                    Ok(()) => format!("Exported {}", path.display()),
+                    Err(e) => format!("Couldn't export: {e}"),
+                }
+            }
             Picked::Png => {
                 self.fit_view();
                 self.hide_selection = true;
@@ -476,13 +485,18 @@ impl App {
             }
             _ => {
                 let name = format!("{}.{FILE_EXTENSION}", sanitize(&self.project.name));
-                self.ask_file(Picked::Save(then), move || rfd::FileDialog::new().add_filter("VisualCraft project", &[FILE_EXTENSION]).set_file_name(name).save_file());
+                self.ask_file(Picked::Save(then), move || {
+                    rfd::FileDialog::new().add_filter("VisualCraft project", &[FILE_EXTENSION]).add_filter("Visual Paradigm project", &["vpp"]).set_file_name(name).save_file()
+                });
             }
         }
     }
 
+    /// Save to `path`: a .vpp is written as a Visual Paradigm project, anything else as ours.
     fn write_project(&mut self, path: PathBuf) -> bool {
-        match self.project.save(&path) {
+        let vpp = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpp"));
+        let written = if vpp { interop::vpp_write::write(&self.project, &self.cat, &path) } else { self.project.save(&path) };
+        match written {
             Ok(()) => {
                 self.saved = self.project.clone();
                 self.status = format!("Saved {}", path.display());
@@ -1204,6 +1218,11 @@ impl App {
             ui.close();
         }
         ui.separator();
+        if ui.button("Visual Paradigm project (.vpp, all diagrams)…").clicked() {
+            let name = format!("{}.vpp", sanitize(&self.project.name));
+            self.ask_file(Picked::Vpp, move || rfd::FileDialog::new().add_filter("Visual Paradigm project", &["vpp"]).set_file_name(name).save_file());
+            ui.close();
+        }
         for f in interop::Format::EXPORT {
             let what = if matches!(f, interop::Format::DrawIo | interop::Format::Xmi) { "all diagrams" } else { "this diagram" };
             if ui.button(format!("{} ({what})…", f.label())).clicked() {

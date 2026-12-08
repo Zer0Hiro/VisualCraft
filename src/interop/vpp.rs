@@ -154,22 +154,25 @@ fn unquote(v: &str) -> String {
     }
 }
 
+/// The original's DIAGRAM_TYPE for each of our diagram types (the first one is what we write).
+pub(super) const DIAGRAM_TYPES: [(&str, &str); 13] = [
+    ("ClassDiagram", "Class Diagram"),
+    ("UseCaseDiagram", "Use Case Diagram"),
+    ("InteractionDiagram", "Sequence Diagram"),
+    ("ActivityDiagram", "Activity Diagram"),
+    ("StateMachineDiagram", "State Machine Diagram"),
+    ("StateDiagram", "State Machine Diagram"),
+    ("ComponentDiagram", "Component Diagram"),
+    ("DeploymentDiagram", "Deployment Diagram"),
+    ("PackageDiagram", "Package Diagram"),
+    ("ObjectDiagram", "Object Diagram"),
+    ("CommunicationDiagram", "Communication Diagram"),
+    ("BusinessProcessDiagram", "BPMN Business Process"),
+    ("ERDiagram", "Entity Relationship Diagram"),
+];
+
 fn kind_for(vp: &str) -> &'static str {
-    match vp {
-        "ClassDiagram" => "Class Diagram",
-        "UseCaseDiagram" => "Use Case Diagram",
-        "InteractionDiagram" => "Sequence Diagram",
-        "ActivityDiagram" => "Activity Diagram",
-        "StateDiagram" | "StateMachineDiagram" => "State Machine Diagram",
-        "ComponentDiagram" => "Component Diagram",
-        "DeploymentDiagram" => "Deployment Diagram",
-        "PackageDiagram" => "Package Diagram",
-        "ObjectDiagram" => "Object Diagram",
-        "CommunicationDiagram" => "Communication Diagram",
-        "BusinessProcessDiagram" => "BPMN Business Process",
-        "ERDiagram" => "Entity Relationship Diagram",
-        _ => "",
-    }
+    DIAGRAM_TYPES.iter().find(|(v, _)| *v == vp).map_or("", |(_, k)| k)
 }
 
 /// The first quoted text in `v`, with its escapes undone.
@@ -229,6 +232,53 @@ fn s(row: &HashMap<String, Value>, k: &str) -> String {
     row.get(k).and_then(Value::text).unwrap_or_default()
 }
 
+/// One class member as a body line ("- size : int", "+ total(qty : int) : Money"). The type is a
+/// reference (`type`), or text (`type_string`; `returnType_string` for an operation's result).
+/// `visibility` holds a letter's code: 71 'G' public, 66 'B' private, 68 'D' protected, 67 'C'
+/// package (65 'A' unspecified).
+fn member(t: &str, name: &str, def: &Def, model_name: &dyn Fn(&str) -> String, attrs: &mut Vec<String>, ops: &mut Vec<String>) {
+    let text = |k: &str| def.fields.get(k).map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).filter(|v| !v.is_empty());
+    let vis = match def.fields.get("visibility").map(|v| v.trim()) {
+        Some("71") => "+ ",
+        Some("66") => "- ",
+        Some("68") => "# ",
+        Some("67") => "~ ",
+        _ => "",
+    };
+    match t {
+        "Attribute" | "DBColumn" | "EnumerationLiteral" => {
+            let ty = text("type").or_else(|| text("type_string"));
+            attrs.push(match ty {
+                Some(ty) => format!("{vis}{name} : {ty}"),
+                None => format!("{vis}{name}"),
+            });
+        }
+        "Operation" => {
+            let params: Vec<String> = def
+                .fields
+                .get("Child")
+                .map(|v| inline_children(v))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(k, _)| k == "Parameter")
+                .map(|(_, p)| {
+                    let n = p.name.clone().unwrap_or_default();
+                    match p.fields.get("type_string").or(p.fields.get("type")).map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).filter(|v| !v.is_empty()) {
+                        Some(ty) => format!("{n} : {ty}"),
+                        None => n,
+                    }
+                })
+                .collect();
+            let ret = text("returnType").or_else(|| text("returnType_string")).or_else(|| text("type"));
+            ops.push(match ret {
+                Some(r) => format!("{vis}{name}({}) : {r}", params.join(", ")),
+                None => format!("{vis}{name}({})", params.join(", ")),
+            });
+        }
+        _ => {}
+    }
+}
+
 pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     let db = Db::open(bytes)?;
     let diagrams = db.table("DIAGRAM").map_err(|e| format!("This doesn't look like a Visual Paradigm project: {e}"))?;
@@ -250,13 +300,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             let t = s(m, "MODEL_TYPE");
             let name = s(m, "NAME");
             let def = parse_def(&s(m, "DEFINITION"));
-            let ty = def.fields.get("type").map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).unwrap_or_default();
-            let typed = if ty.is_empty() { name.clone() } else { format!("{name} : {ty}") };
-            match t.as_str() {
-                "Attribute" | "DBColumn" | "EnumerationLiteral" => attrs.push(typed),
-                "Operation" => ops.push(if ty.is_empty() { format!("{name}()") } else { format!("{name}() : {ty}") }),
-                _ => {}
-            }
+            member(&t, &name, &def, &model_name, &mut attrs, &mut ops);
         }
         // Members saved inside the class's own definition, when they have no rows of their own.
         if attrs.is_empty() && ops.is_empty() {
@@ -264,13 +308,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
                 let def = parse_def(&s(m, "DEFINITION"));
                 for (t, child) in def.fields.get("Child").map(|v| inline_children(v)).unwrap_or_default() {
                     let name = child.name.clone().unwrap_or_default();
-                    let ty = child.fields.get("type").map(|v| if v.starts_with('"') { unquote(v) } else { model_name(&ref_id(v)) }).unwrap_or_default();
-                    let typed = if ty.is_empty() { name.clone() } else { format!("{name} : {ty}") };
-                    match t.as_str() {
-                        "Attribute" | "DBColumn" | "EnumerationLiteral" => attrs.push(typed),
-                        "Operation" => ops.push(if ty.is_empty() { format!("{name}()") } else { format!("{name}() : {ty}") }),
-                        _ => {}
-                    }
+                    member(&t, &name, &child, &model_name, &mut attrs, &mut ops);
                 }
             }
         }

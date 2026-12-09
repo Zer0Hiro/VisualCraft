@@ -84,6 +84,8 @@ pub fn import(text: &str) -> Result<Vec<Sketch>, String> {
             "Actor" => "Actor",
             "UseCase" => "UseCase",
             "Component" => "Component",
+            // A package inside another package is a shape; a top-level one only groups the model.
+            "Package" if all.iter().any(|p| uml_type(p) == "Package" && p.children.iter().any(|c| std::ptr::eq(c, *el))) => "Package",
             _ => continue,
         };
         let Some(id) = xid(el) else { continue };

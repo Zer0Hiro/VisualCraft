@@ -85,6 +85,10 @@ pub struct Node {
     /// Extra named details, in order (a use case's ID, level, status, preconditions...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<(String, String)>,
+    /// The diagram (by id) this shape opens: a package can open its class diagram, a use case
+    /// its activity, and so on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<u64>,
 }
 
 /// How a detail is entered, after the reference tagged-value types:
@@ -251,7 +255,7 @@ mod tests {
     fn remove_drops_dangling_edges() {
         let mut d = Diagram::new(1, "d".into(), "Class Diagram".into());
         for id in [2, 3] {
-            d.nodes.push(Node { id, elem: "Class".into(), name: "A".into(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, 10.0, 10.0], fill: None, props: vec![] });
+            d.nodes.push(Node { id, elem: "Class".into(), name: "A".into(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, 10.0, 10.0], fill: None, props: vec![], link: None });
         }
         d.edges.push(Edge { id: 4, elem: "Association".into(), from: 2, to: 3, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default(), style: None });
         d.remove(&[2]);
@@ -268,4 +272,19 @@ mod tests {
         assert!(q == p);
         let _ = std::fs::remove_file(dir);
     }
+}
+
+/// The kind of diagram a new link from a shape makes: what the shape usually stands for in
+/// more detail. Anything else gets a diagram like the one it sits in.
+pub fn linked_kind(elem: &str, here: &str) -> String {
+    let kind = match elem {
+        "Package" | "Model" | "Subsystem" | "Component" => "Class Diagram",
+        "UseCase" => "Activity Diagram",
+        "Class" | "Interface" => "State Machine Diagram",
+        "BPSubProcess" | "BPTask" => "BPMN Business Process",
+        "Actor" => "Use Case Diagram",
+        "Node" => "Deployment Diagram",
+        _ => here,
+    };
+    kind.to_string()
 }

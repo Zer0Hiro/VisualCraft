@@ -341,6 +341,7 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                 // A fill equal to the element's usual colour stays default, so theme changes apply.
                 fill: n.fill.filter(|c| *c != spec.fill.to_srgba_unmultiplied()),
                 props: n.props.clone(),
+                link: None,
             });
         }
         for e in &s.edges {

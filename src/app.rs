@@ -144,6 +144,8 @@ pub struct App {
     /// many), and whether the person asked not to be told again this session.
     big_paste: Option<(&'static str, usize)>,
     big_paste_quiet: bool,
+    /// Diagrams (by id) that links were followed from, for Back (Alt ←).
+    back: Vec<u64>,
     frames: u64,
     screenshot_path: Option<PathBuf>,
     capture: Option<(Capture, u32)>,
@@ -226,6 +228,7 @@ impl App {
             confirm: Pending::None,
             big_paste: None,
             big_paste_quiet: false,
+            back: vec![],
             frames: 0,
             screenshot_path,
             capture: None,
@@ -772,6 +775,7 @@ impl App {
             rect: [x, y, spec.size.x, spec.size.y],
             fill: None,
             props: vec![],
+            link: None,
         };
         if spec.shape() == Shape::Classifier {
             // The reference app starts small and fits the shape to its text; do the same.
@@ -1246,6 +1250,9 @@ impl App {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::ALT, Key::B)) {
             self.hide_right = !self.hide_right;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
+            self.go_back();
         }
         if cmd(Key::B) {
             self.hide_left = !self.hide_left;
@@ -1729,7 +1736,11 @@ impl App {
             }
             Some(("del", i)) => {
                 self.checkpoint();
-                self.project.diagrams.remove(i);
+                let gone = self.project.diagrams.remove(i).id;
+                for n in self.project.diagrams.iter_mut().flat_map(|d| d.nodes.iter_mut()).filter(|n| n.link == Some(gone)) {
+                    n.link = None;
+                }
+                self.back.retain(|&b| b != gone);
                 self.after_history();
                 self.status = "Diagram deleted (Ctrl+Z brings it back)".into();
             }
@@ -1944,6 +1955,153 @@ impl App {
         ui.add_space(10.0);
         check(ui, &mut self.show_grid, "Show grid");
         check(ui, &mut self.snap, "Snap to grid");
+        self.diagram_links(ui);
+    }
+
+    /// Where this diagram can be reached from: back to the diagram it was opened from, and the
+    /// shapes in other diagrams that open it.
+    fn diagram_links(&mut self, ui: &mut egui::Ui) {
+        let Some(here) = self.diagram().map(|d| d.id) else { return };
+        let back = self.back.last().and_then(|&id| self.project.diagrams.iter().find(|d| d.id == id)).map(|d| d.name.clone());
+        let from: Vec<(u64, String, String)> = self
+            .project
+            .diagrams
+            .iter()
+            .flat_map(|d| d.nodes.iter().filter(|n| n.link == Some(here) && d.id != here).map(move |n| (d.id, d.name.clone(), n.name.clone())))
+            .collect();
+        if back.is_none() && from.is_empty() {
+            return;
+        }
+        ui.add_space(14.0);
+        section(ui, "Linked diagrams");
+        ui.add_space(4.0);
+        if let Some(name) = back {
+            if ui.button(format!("← Back to {name}")).on_hover_text("Alt ←").clicked() {
+                self.go_back();
+            }
+        }
+        if !from.is_empty() {
+            field_label(ui, "Opened from");
+            for (diagram, dname, shape) in from {
+                let label = if shape.is_empty() { dname } else { format!("{shape} in {dname}") };
+                if ui.link(label).clicked() {
+                    self.go_to_diagram(diagram);
+                }
+            }
+        }
+    }
+
+    /// Show the diagram with this id. False when there is none.
+    fn go_to_diagram(&mut self, id: u64) -> bool {
+        let Some(i) = self.project.diagrams.iter().position(|d| d.id == id) else { return false };
+        if i != self.current {
+            self.current = i;
+            self.sel.clear();
+            self.tool = Tool::Select;
+        }
+        true
+    }
+
+    /// Open the diagram a shape links to, remembering where we came from for Back.
+    fn follow_link(&mut self, target: u64) {
+        let here = self.diagram().map(|d| d.id);
+        if self.go_to_diagram(target) {
+            if let Some(h) = here.filter(|&h| h != target) {
+                self.back.push(h);
+            }
+        } else {
+            self.status = "The linked diagram no longer exists".into();
+        }
+    }
+
+    /// Return to the diagram the last link was followed from.
+    fn go_back(&mut self) {
+        while let Some(id) = self.back.pop() {
+            if self.go_to_diagram(id) {
+                return;
+            }
+        }
+    }
+
+    /// Make a new diagram for a shape to open (a package gets a class diagram, a use case an
+    /// activity diagram...), named after the shape, link it and open it.
+    fn new_linked_diagram(&mut self, node: u64) {
+        let Some(n) = self.diagram().and_then(|d| d.node(node)).cloned() else { return };
+        let here = self.diagram().map(|d| d.kind.clone()).unwrap_or_default();
+        let kind = model::linked_kind(&n.elem, &here);
+        self.checkpoint();
+        let id = self.project.new_id();
+        let name = if n.name.trim().is_empty() { kind.clone() } else { n.name.trim().to_string() };
+        self.project.diagrams.push(Diagram { connectors: self.new_connectors, ..Diagram::new(id, name, kind) });
+        self.update_node(node, |n| n.link = Some(id));
+        self.follow_link(id);
+    }
+
+    /// The diagram a shape opens: pick one, open it, or make a new one for it.
+    fn node_link(&mut self, ui: &mut egui::Ui, node: &Node) {
+        field_label(ui, "Opens diagram");
+        let here = self.diagram().map(|d| d.id);
+        let target = node.link.and_then(|id| self.project.diagrams.iter().find(|d| d.id == id));
+        let mut link = target.map(|d| d.id);
+        let shown = target.map_or("Nothing".to_string(), |d| d.name.clone());
+        egui::ComboBox::from_id_salt(("link", node.id)).selected_text(shown).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
+            ui.selectable_value(&mut link, None, "Nothing");
+            for d in self.project.diagrams.iter().filter(|d| Some(d.id) != here) {
+                ui.selectable_value(&mut link, Some(d.id), &d.name).on_hover_text(&d.kind);
+            }
+        });
+        if link != target.map(|d| d.id) {
+            self.checkpoint();
+            self.update_node(node.id, |n| n.link = link);
+        }
+        ui.horizontal(|ui| match link {
+            Some(t) => {
+                if ui.button("Open").clicked() {
+                    self.follow_link(t);
+                }
+            }
+            None => {
+                let kind = model::linked_kind(&node.elem, &self.diagram().map(|d| d.kind.clone()).unwrap_or_default());
+                if ui.button(format!("New {kind}")).on_hover_text("Make a diagram for this shape and open it").clicked() {
+                    self.new_linked_diagram(node.id);
+                }
+            }
+        });
+    }
+
+    /// The small diagram badge on shapes that open another diagram; clicking it opens that diagram.
+    /// True while the pointer is over a badge, so the canvas leaves the click alone.
+    fn link_badges(&mut self, ui: &mut egui::Ui, painter: &egui::Painter) -> bool {
+        let Some(d) = self.diagram() else { return false };
+        let view = self.view();
+        let names: HashMap<u64, &str> = self.project.diagrams.iter().map(|d| (d.id, d.name.as_str())).collect();
+        let mut open = None;
+        let mut over = false;
+        for n in &d.nodes {
+            let Some(target) = n.link.filter(|t| names.contains_key(t)) else { continue };
+            let r = view.rect_to_screen(Rect::from_min_size(pos2(n.rect[0], n.rect[1]), vec2(n.rect[2], n.rect[3])));
+            let size = LINK_BADGE.min(r.width() * 0.5).min(r.height() * 0.5);
+            let badge = Rect::from_min_size(r.right_bottom() - vec2(size + 3.0, size + 3.0), vec2(size, size));
+            let resp = ui.interact(badge, egui::Id::unique(("link-badge", n.id)), Sense::click()).on_hover_text(format!("Open “{}”", names[&target])).on_hover_cursor(egui::CursorIcon::PointingHand);
+            over |= resp.hovered();
+            let fill = if resp.hovered() { ACCENT } else { ACCENT.gamma_multiply(0.85) };
+            painter.rect_filled(badge, 3.0, fill);
+            // A tiny diagram: two boxes joined by a line.
+            let s = badge.width() / 16.0;
+            let at = |x: f32, y: f32| badge.min + vec2(x * s, y * s);
+            let ink = Stroke::new(1.2 * s.max(0.8), Color32::WHITE);
+            painter.rect_stroke(Rect::from_min_max(at(3.0, 3.0), at(8.0, 7.0)), 0.0, ink, egui::StrokeKind::Middle);
+            painter.rect_stroke(Rect::from_min_max(at(8.0, 9.0), at(13.0, 13.0)), 0.0, ink, egui::StrokeKind::Middle);
+            painter.line_segment([at(5.5, 7.0), at(5.5, 11.0)], ink);
+            painter.line_segment([at(5.5, 11.0), at(8.0, 11.0)], ink);
+            if resp.clicked() {
+                open = Some(target);
+            }
+        }
+        if let Some(t) = open {
+            self.follow_link(t);
+        }
+        over
     }
 
     /// Applies a text edit, remembering the project once per editing session for undo.
@@ -2088,6 +2246,7 @@ impl App {
         let mut doc = node.doc.clone();
         let r = ui.add(egui::TextEdit::multiline(&mut doc).margin(FIELD_MARGIN).desired_rows(3).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.update_node(id, |n| n.doc = doc));
+        self.node_link(ui, &node);
         ui.add_space(8.0);
         self.node_details(ui, &node);
         field_label(ui, "Fill");
@@ -2285,7 +2444,10 @@ impl App {
         let items = render::diagram_items(self.diagram().unwrap(), &self.cat, &pal);
         render::paint(&painter, &items, &self.view());
 
-        self.canvas_input(ui, &resp);
+        let on_badge = !self.hide_selection && self.link_badges(ui, &painter);
+        if !on_badge {
+            self.canvas_input(ui, &resp);
+        }
         if !self.hide_selection {
             self.paint_overlay(ui, &painter, &resp);
         }
@@ -3370,7 +3532,7 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
     let view = match spec.kind {
         Kind::Edge(_) => {
             // Tiny (not zero-sized) end shapes so the boundary maths stays finite.
-            let dot = |id: u64, x: f32| Node { id, elem: "Gate".into(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [x - 1.0, -1.0, 2.0, 2.0], fill: None, props: vec![] };
+            let dot = |id: u64, x: f32| Node { id, elem: "Gate".into(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [x - 1.0, -1.0, 2.0, 2.0], fill: None, props: vec![], link: None };
             let d = Diagram {
                 nodes: vec![dot(1, 0.0), dot(2, r.width())],
                 edges: vec![Edge { id: 3, elem: spec.id.clone(), from: 1, to: 2, name: String::new(), doc: String::new(), from_label: String::new(), to_label: String::new(), route: vec![], label_offsets: Default::default(), style: None }],
@@ -3382,7 +3544,7 @@ fn paint_icon(painter: &egui::Painter, spec: &ElementSpec, r: Rect, pal: &Palett
         Kind::Node(_) => {
             let aspect = spec.size.x / spec.size.y;
             let (w, h) = if aspect > r.width() / r.height() { (r.width(), r.width() / aspect) } else { (r.height() * aspect, r.height()) };
-            let node = Node { id: 0, elem: spec.id.clone(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, spec.size.x, spec.size.y], fill: None, props: vec![] };
+            let node = Node { id: 0, elem: spec.id.clone(), name: String::new(), stereotype: String::new(), body: String::new(), doc: String::new(), rect: [0.0, 0.0, spec.size.x, spec.size.y], fill: None, props: vec![], link: None };
             let mut s = spec.clone();
             s.keyword = None;
             render::node_items(&node, &s, pal, &mut items);
@@ -3553,6 +3715,9 @@ const AUTOSAVE_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
 const AUTOSAVE_IDLE_SECS: f64 = 10.0;
 /// Pasting or duplicating more shapes than this shows a notice first.
 const BIG_PASTE: usize = 1000;
+/// Size in screen pixels of the badge on shapes that open another diagram (as the reference
+/// on-shape icon, 12 x 12).
+const LINK_BADGE: f32 = 12.0;
 
 fn load_prefs() -> Prefs {
     config_dir()
@@ -3743,6 +3908,24 @@ mod tests {
         let before = app.diagram().unwrap().nodes.len();
         app.do_undo();
         assert_eq!(app.diagram().unwrap().nodes.len(), before - 1);
+    }
+
+    /// A package opens its linked diagram, Back returns, and deleting the target clears the link.
+    #[test]
+    fn shapes_open_linked_diagrams() {
+        let mut app = App::new(None, None);
+        assert!(app.show_diagram("Library system – packages"));
+        let pkgs = app.diagram().unwrap().id;
+        let domain = app.diagram().unwrap().nodes.iter().find(|n| n.name == "Domain model").unwrap().clone();
+        app.follow_link(domain.link.expect("the sample package links to the class diagram"));
+        assert_eq!(app.diagram().unwrap().name, "Library system – classes");
+        app.go_back();
+        assert_eq!(app.diagram().unwrap().id, pkgs);
+        // A new linked diagram takes the shape's name and the kind its element suggests.
+        app.update_node(domain.id, |n| n.link = None);
+        app.new_linked_diagram(domain.id);
+        assert_eq!((app.diagram().unwrap().name.as_str(), app.diagram().unwrap().kind.as_str()), ("Domain model", "Class Diagram"));
+        assert_eq!(app.back, vec![pkgs]);
     }
 
     /// Pasting more than BIG_PASTE shapes shows a notice until "Don't show again" is ticked.

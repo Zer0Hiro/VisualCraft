@@ -47,6 +47,7 @@ One small binary. No Java, no account, no internet needed.
 - **Connector styles**: Rectilinear, Oblique, Curve, Round Oblique and Round Rectilinear.
 - **Sequence diagrams** with message types such as call, return, create, destroy and self message.
 - **Undo and redo**, copy, cut, paste, duplicate and select all.
+- **Linked diagrams**: any shape can open another diagram (a package its class diagram, a use case its activity...). Click the small badge on the shape to open it, and go back with `Alt ←`.
 
 ### 🧾 Properties panel
 

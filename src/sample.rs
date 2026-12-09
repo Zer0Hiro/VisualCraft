@@ -28,6 +28,7 @@ impl<'a> Builder<'a> {
             rect: [x, y, w, h],
             fill: None,
             props: vec![],
+            link: None,
         });
         id
     }
@@ -254,9 +255,29 @@ pub fn sample_project(cat: &Catalog) -> Project {
     b.edge("Include", buy, login, "", ("", ""));
     b.finish();
 
+    // An overview whose packages open the bigger diagrams.
+    let mut b = Builder::new(&mut p, cat, "Library system – packages", "Package Diagram");
+    let domain = b.node("Package", "Domain model", 300.0, 40.0, None, Some((200.0, 110.0)));
+    let borrowing = b.node("Package", "Borrowing", 120.0, 240.0, None, Some((200.0, 110.0)));
+    let returns = b.node("Package", "Returns", 480.0, 240.0, None, Some((200.0, 110.0)));
+    b.edge("Dependency", borrowing, domain, "", ("", ""));
+    b.edge("Dependency", returns, domain, "", ("", ""));
+    b.finish();
+    link(&mut p, "Library system – packages", "Domain model", "Library system – classes");
+    link(&mut p, "Library system – packages", "Borrowing", "Borrowing a book – sequence");
+    link(&mut p, "Library system – packages", "Returns", "Returning a book – activity");
+    link(&mut p, "Shopper use cases", "Buy products", "Checkout process");
+
     // The small, hand-placed diagrams come first; the bigger ones follow.
     p.diagrams.rotate_left(bigger);
     p
+}
+
+/// Make the shape named `shape` in diagram `from` open diagram `to`.
+fn link(p: &mut Project, from: &str, shape: &str, to: &str) {
+    let to = p.diagrams.iter().find(|d| d.name == to).map(|d| d.id);
+    let node = p.diagrams.iter_mut().filter(|d| d.name == from).flat_map(|d| d.nodes.iter_mut()).find(|n| n.name == shape);
+    node.expect("the sample shape exists").link = Some(to.expect("the sample diagram exists"));
 }
 
 #[cfg(test)]

@@ -69,7 +69,7 @@ fn write_db(p: &Project, cat: &Catalog, path: &Path) -> Result<(), String> {
         .map_err(err)?;
     }
     for d in &rows.diagrams {
-        tx.execute("INSERT INTO DIAGRAM (ID, DIAGRAM_TYPE, NAME, DEFINITION) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![d.id, d.ty, d.name, d.def.as_bytes()]).map_err(err)?;
+        tx.execute("INSERT INTO DIAGRAM (ID, DIAGRAM_TYPE, PARENT_MODEL_ID, NAME, DEFINITION) VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![d.id, d.ty, rows.diagram_parents.get(&d.id), d.name, d.def.as_bytes()]).map_err(err)?;
     }
     for e in &rows.shapes {
         tx.execute(
@@ -105,6 +105,8 @@ struct Rows {
     diagrams_def: String,
     models: Vec<Row>,
     diagrams: Vec<Row>,
+    /// A diagram's PARENT_MODEL_ID: the model of the shape that opens it.
+    diagram_parents: HashMap<String, String>,
     shapes: Vec<ShapeRow>,
 }
 
@@ -278,8 +280,11 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
     let mut models: Vec<Row> = vec![];
     let mut diagrams = vec![];
     let mut shapes = vec![];
+    // Every diagram's id up front, so a shape can name a diagram written after it.
+    let dids: HashMap<u64, String> = p.diagrams.iter().map(|d| (d.id, ids.next())).collect();
+    let mut diagram_parents: HashMap<String, String> = HashMap::new();
     for d in &p.diagrams {
-        let did = ids.next();
+        let did = dids[&d.id].clone();
         // Our node ids → (shape id, model id).
         let mut placed: HashMap<u64, (String, Option<String>)> = HashMap::new();
         let mut children = vec![];
@@ -305,8 +310,12 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
             let sid = sids[&n.id].clone();
             let shape = vp_shape(&n.elem);
             let mid = has_model(shape).then(|| ids.next());
+            let sub = n.link.and_then(|l| dids.get(&l)).filter(|t| **t != did);
             if let Some(mid) = &mid {
-                models.push(node_model(n, shape, mid, &did, &sid, &mut ids));
+                models.push(node_model(n, shape, mid, &did, &sid, sub.map(String::as_str), &mut ids));
+                if let Some(t) = sub {
+                    diagram_parents.entry(t.clone()).or_insert_with(|| mid.clone());
+                }
             }
             let up = parents.get(&n.id).map(|p| (sids[&p.id].clone(), p.rect));
             let kids: Vec<String> = d.nodes.iter().filter(|k| parents.get(&k.id).is_some_and(|p| p.id == n.id)).map(|k| format!("<{did}:{}>", sids[&k.id])).collect();
@@ -388,6 +397,12 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
         let f = vec![("connectorStyle", style_code(d.connectors).to_string()), ("Child", list(&children))];
         diagrams.push(Row { id: did.clone(), ty: ty.into(), name: d.name.clone(), def: def(&did, &d.name, ty, &f) });
     }
+    // A diagram opened from a shape names that shape's model as its parent.
+    for d in &mut diagrams {
+        if let Some(m) = diagram_parents.get(&d.id) {
+            d.def = d.def.replacen(" {\n", &format!(" {{\n\tparentModel=<{project_id}:{m}>;\n"), 1);
+        }
+    }
     let roots: Vec<String> = models.iter().map(|m| format!("<{}>", m.id)).collect();
     let diags: Vec<String> = diagrams.iter().map(|d| format!("<{}>", d.id)).collect();
     Rows {
@@ -398,6 +413,7 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
         project_id,
         models,
         diagrams,
+        diagram_parents,
         shapes,
     }
 }
@@ -449,7 +465,7 @@ fn style_code(s: ConnectorStyle) -> i64 {
     }
 }
 
-fn node_model(n: &Node, shape: &str, mid: &str, did: &str, sid: &str, ids: &mut Ids) -> Row {
+fn node_model(n: &Node, shape: &str, mid: &str, did: &str, sid: &str, sub: Option<&str>, ids: &mut Ids) -> Row {
     let ty = model_type(shape);
     // A note's words are its documentation (as `vpp::import` reads them back).
     let note = shape.eq_ignore_ascii_case("NOTE");
@@ -462,6 +478,10 @@ fn node_model(n: &Node, shape: &str, mid: &str, did: &str, sid: &str, ids: &mut 
     let kids = if n.body.trim().is_empty() { vec![] } else { members(&n.body, ids) };
     if !kids.is_empty() {
         f.push(("Child", list(&kids)));
+    }
+    // The diagram it opens, as a project saved with a sub diagram lists it.
+    if let Some(s) = sub {
+        f.push(("_subDiagrams", list(&[quote(s)])));
     }
     Row { id: mid.into(), ty: ty.into(), name: name.clone(), def: def(mid, &name, ty, &f) }
 }
@@ -572,6 +592,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let elems: Vec<String> = back.unwrap().diagrams[0].edges.iter().map(|e| e.elem.clone()).collect();
         assert_eq!(elems, ["SendMessage", "ReturnMessage"]);
+    }
+
+    /// A shape that opens another diagram still opens it after a .vpp save and reopen.
+    #[test]
+    fn diagram_links_survive_a_vpp() {
+        let cat = Catalog::load();
+        let p = crate::sample::sample_project(&cat);
+        let dir = std::env::temp_dir().join(format!("visualcraft-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vpp = dir.join("links.vpp");
+        write(&p, &cat, &vpp).unwrap();
+        let back = super::super::import(&vpp, &cat);
+        if let Ok(keep) = std::env::var("VPP_KEEP") {
+            std::fs::copy(&vpp, keep).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let back = back.unwrap();
+        let opens = |p: &crate::model::Project, shape: &str| -> Option<String> {
+            let n = p.diagrams.iter().flat_map(|d| &d.nodes).find(|n| n.name == shape)?;
+            p.diagrams.iter().find(|d| Some(d.id) == n.link).map(|d| d.name.clone())
+        };
+        for shape in ["Domain model", "Borrowing", "Returns", "Buy products"] {
+            assert!(opens(&p, shape).is_some(), "{shape} links in the sample");
+            assert_eq!(opens(&back, shape), opens(&p, shape), "{shape} after a .vpp");
+        }
     }
 }
 

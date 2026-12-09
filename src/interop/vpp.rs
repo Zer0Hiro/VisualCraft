@@ -286,6 +286,12 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     let models = db.table("MODEL_ELEMENT").unwrap_or_default();
 
     let model_by_id: HashMap<String, &HashMap<String, Value>> = models.iter().map(|m| (s(m, "ID"), m)).collect();
+    // The diagrams a model element opens: `_subDiagrams=( "id", "id" );`.
+    let sub_diagrams = |model_id: &str| -> Vec<String> {
+        let Some(m) = model_by_id.get(model_id) else { return vec![] };
+        let def = parse_def(&s(m, "DEFINITION"));
+        def.fields.get("_subDiagrams").map(|v| v.split('"').skip(1).step_by(2).map(String::from).collect()).unwrap_or_default()
+    };
     let mut model_children: HashMap<String, Vec<&HashMap<String, Value>>> = HashMap::new();
     for m in &models {
         model_children.entry(s(m, "PARENT_ID")).or_default().push(m);
@@ -349,6 +355,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     for d in &diagrams {
         let id = s(d, "ID");
         let mut sk = Sketch::new(&s(d, "NAME"), kind_for(&s(d, "DIAGRAM_TYPE")));
+        sk.key = s(d, "ID");
         if let Some(style) = parse_def(&s(d, "DEFINITION")).fields.get("connectorStyle").and_then(|v| v.trim().parse().ok()).and_then(crate::model::ConnectorStyle::from_vpp) {
             sk.connectors = style;
         }
@@ -401,6 +408,8 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             n.rect = Some([x, y, num(def, "width").max(10.0), num(def, "height").max(10.0)]);
             n.body = body_of(&model_id);
             n.stereotype = stereotypes_of(&model_id);
+            // A model element opens the first of its `_subDiagrams`.
+            n.link = sub_diagrams(&model_id).into_iter().next().unwrap_or_default();
             // A lifeline stereotyped boundary, control or entity is drawn with that icon as its head.
             if s(e, "SHAPE_TYPE") == "InteractionLifeLine" {
                 let icon = match n.stereotype.to_ascii_lowercase().as_str() {

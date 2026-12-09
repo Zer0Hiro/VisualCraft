@@ -197,6 +197,8 @@ pub struct Sketch {
     pub horizontal: bool,
     /// How the file draws its connectors.
     pub connectors: crate::model::ConnectorStyle,
+    /// The file's own id for this diagram, so shapes elsewhere can open it (`SNode::link`).
+    pub key: String,
     keys: HashMap<String, usize>,
 }
 
@@ -212,6 +214,8 @@ pub struct SNode {
     pub fill: Option<[u8; 4]>,
     pub doc: String,
     pub props: Vec<(String, String)>,
+    /// The `key` of the diagram this shape opens; empty for none.
+    pub link: String,
 }
 
 #[derive(Default, Clone)]
@@ -301,6 +305,9 @@ pub fn plantuml_project(name: &str, parts: &[(&str, &str)], cat: &Catalog) -> Re
 
 pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
     let mut p = Project { name, diagrams: vec![], next_id: 0 };
+    // Diagram ids by the file's keys, and the shapes waiting to point at one.
+    let mut by_key: HashMap<String, u64> = HashMap::new();
+    let mut links: Vec<(usize, usize, String)> = vec![];
     for s in sketches.into_iter().filter(|s| !s.is_empty()) {
         let kind = if s.kind.is_empty() || cat.diagram(&s.kind).is_none() {
             best_kind(cat, &s.nodes.iter().map(|n| n.elem.as_str()).collect::<Vec<_>>())
@@ -310,6 +317,9 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
         let connector = default_connector(cat, &kind);
         let mut d = Diagram::new(p.new_id(), if s.name.is_empty() { kind.clone() } else { s.name.clone() }, kind);
         d.connectors = s.connectors;
+        if !s.key.is_empty() {
+            by_key.insert(s.key.clone(), d.id);
+        }
         let mut ids: HashMap<&str, u64> = HashMap::new();
         let mut unplaced = vec![];
         for n in &s.nodes {
@@ -343,6 +353,9 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
                 props: n.props.clone(),
                 link: None,
             });
+            if !n.link.is_empty() {
+                links.push((p.diagrams.len(), d.nodes.len() - 1, n.link.clone()));
+            }
         }
         for e in &s.edges {
             let (Some(&from), Some(&to)) = (ids.get(e.from.as_str()), ids.get(e.to.as_str())) else { continue };
@@ -364,6 +377,9 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
         place(&mut d, &unplaced, cat, s.horizontal);
         stack_containers(&mut d, cat);
         p.diagrams.push(d);
+    }
+    for (di, ni, key) in links {
+        p.diagrams[di].nodes[ni].link = by_key.get(&key).copied();
     }
     p
 }

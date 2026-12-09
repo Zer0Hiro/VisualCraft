@@ -2041,7 +2041,11 @@ impl App {
     /// that name in a class diagram.
     fn appearances(&self, node: &Node, index: &HashMap<(String, String), Vec<(u64, u64)>>) -> Vec<(u64, u64)> {
         let here = self.diagram().map(|d| d.id);
-        match_key(node).and_then(|k| index.get(&k)).map_or(vec![], |v| v.iter().copied().filter(|(d, _)| Some(*d) != here).collect())
+        let mut seen: Vec<(u64, u64)> = match_key(node).and_then(|k| index.get(&k)).map_or(vec![], |v| v.iter().copied().filter(|(d, _)| Some(*d) != here).collect());
+        // Sorted by diagram name ignoring case, as the reference app lists a shape's other views.
+        let name = |id: u64| self.project.diagrams.iter().find(|d| d.id == id).map(|d| d.name.to_lowercase()).unwrap_or_default();
+        seen.sort_by_cached_key(|&(d, _)| name(d));
+        seen
     }
 
     /// Where clicking a shape's badge takes you: the diagram it opens (at the same shape there, if

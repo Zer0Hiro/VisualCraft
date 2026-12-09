@@ -2023,6 +2023,55 @@ impl App {
         }
     }
 
+    /// Every shape that can be matched across diagrams, by kind of element and name: any
+    /// package-like element counts as a package, names ignore case and surrounding spaces.
+    fn shape_index(&self) -> HashMap<(String, String), Vec<(u64, u64)>> {
+        let mut index: HashMap<_, Vec<_>> = HashMap::new();
+        for d in &self.project.diagrams {
+            for n in &d.nodes {
+                if let Some(k) = match_key(n) {
+                    index.entry(k).or_default().push((d.id, n.id));
+                }
+            }
+        }
+        index
+    }
+
+    /// The same shape in other diagrams, so a package in a package diagram finds the package of
+    /// that name in a class diagram.
+    fn appearances(&self, node: &Node, index: &HashMap<(String, String), Vec<(u64, u64)>>) -> Vec<(u64, u64)> {
+        let here = self.diagram().map(|d| d.id);
+        match_key(node).and_then(|k| index.get(&k)).map_or(vec![], |v| v.iter().copied().filter(|(d, _)| Some(*d) != here).collect())
+    }
+
+    /// Where clicking a shape's badge takes you: the diagram it opens (at the same shape there, if
+    /// it has one), or else the first other diagram that shows the same shape.
+    fn shape_target(&self, node: &Node, index: &HashMap<(String, String), Vec<(u64, u64)>>) -> Option<(u64, Option<u64>)> {
+        let seen = self.appearances(node, index);
+        match node.link.filter(|t| self.project.diagrams.iter().any(|d| d.id == *t)) {
+            Some(t) => Some((t, seen.iter().find(|(d, _)| *d == t).map(|(_, n)| *n))),
+            None => seen.first().map(|&(d, n)| (d, Some(n))),
+        }
+    }
+
+    /// Follow a shape to where it leads. False when it leads nowhere.
+    fn open_shape(&mut self, node: u64) -> bool {
+        let index = self.shape_index();
+        let Some(target) = self.diagram().and_then(|d| d.node(node)).and_then(|n| self.shape_target(n, &index)) else { return false };
+        self.follow_to(target.0, target.1);
+        true
+    }
+
+    /// Open a diagram and, when given, select that shape and centre the view on it.
+    fn follow_to(&mut self, diagram: u64, shape: Option<u64>) {
+        self.follow_link(diagram);
+        let Some(r) = shape.and_then(|id| self.diagram().filter(|d| d.id == diagram).and_then(|d| d.node(id))).map(|n| n.rect()) else { return };
+        self.sel = vec![shape.unwrap()];
+        let zoom = self.views.get(&diagram).map_or(1.0, |v| v.1);
+        let avail = self.canvas_rect.size();
+        self.set_view_state(avail / 2.0 - r.center().to_vec2() * zoom, zoom);
+    }
+
     /// Make a new diagram for a shape to open (a package gets a class diagram, a use case an
     /// activity diagram...), named after the shape, link it and open it.
     fn new_linked_diagram(&mut self, node: u64) {
@@ -2067,6 +2116,17 @@ impl App {
                 }
             }
         });
+        let seen = self.appearances(node, &self.shape_index());
+        if !seen.is_empty() {
+            ui.add_space(6.0);
+            field_label(ui, "Also in");
+            for (d, n) in seen {
+                let Some(name) = self.project.diagrams.iter().find(|x| x.id == d).map(|x| x.name.clone()) else { continue };
+                if ui.link(name).on_hover_text("Open that diagram at this shape").clicked() {
+                    self.follow_to(d, Some(n));
+                }
+            }
+        }
     }
 
     /// The small diagram badge on shapes that open another diagram; clicking it opens that diagram.
@@ -2077,12 +2137,13 @@ impl App {
         let names: HashMap<u64, &str> = self.project.diagrams.iter().map(|d| (d.id, d.name.as_str())).collect();
         let mut open = None;
         let mut over = false;
+        let index = self.shape_index();
         for n in &d.nodes {
-            let Some(target) = n.link.filter(|t| names.contains_key(t)) else { continue };
+            let Some(target) = self.shape_target(n, &index) else { continue };
             let r = view.rect_to_screen(Rect::from_min_size(pos2(n.rect[0], n.rect[1]), vec2(n.rect[2], n.rect[3])));
             let size = LINK_BADGE.min(r.width() * 0.5).min(r.height() * 0.5);
             let badge = Rect::from_min_size(r.right_bottom() - vec2(size + 3.0, size + 3.0), vec2(size, size));
-            let resp = ui.interact(badge, egui::Id::unique(("link-badge", n.id)), Sense::click()).on_hover_text(format!("Open “{}”", names[&target])).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = ui.interact(badge, egui::Id::unique(("link-badge", n.id)), Sense::click()).on_hover_text(format!("Open “{}” (Ctrl+click the shape)", names[&target.0])).on_hover_cursor(egui::CursorIcon::PointingHand);
             over |= resp.hovered();
             let fill = if resp.hovered() { ACCENT } else { ACCENT.gamma_multiply(0.85) };
             painter.rect_filled(badge, 3.0, fill);
@@ -2098,8 +2159,8 @@ impl App {
                 open = Some(target);
             }
         }
-        if let Some(t) = open {
-            self.follow_link(t);
+        if let Some((d, n)) = open {
+            self.follow_to(d, n);
         }
         over
     }
@@ -2705,6 +2766,7 @@ impl App {
                 }
                 Tool::Connect(_) => {}
                 Tool::Select => match self.hit(p) {
+                    Hit::Node(id) if ui.input(|i| i.modifiers.command) && self.open_shape(id) => {}
                     Hit::Node(id) | Hit::Edge(id) | Hit::Label(id, _) => {
                         if shift {
                             if let Some(i) = self.sel.iter().position(|s| *s == id) {
@@ -3718,6 +3780,10 @@ const BIG_PASTE: usize = 1000;
 /// Size in screen pixels of the badge on shapes that open another diagram (as the reference
 /// on-shape icon, 12 x 12).
 const LINK_BADGE: f32 = 12.0;
+/// Elements that count as the same shape across diagrams when their names match.
+const PACKAGE_LIKE: [&str; 3] = ["Package", "Model", "Subsystem"];
+/// Elements never matched by name: their names are free text.
+const NOT_LINKED: [&str; 4] = ["Note", "Comment", "Text", "Constraint"];
 
 fn load_prefs() -> Prefs {
     config_dir()
@@ -3928,6 +3994,26 @@ mod tests {
         assert_eq!(app.back, vec![pkgs]);
     }
 
+    /// A package opens the class diagram at the package of the same name, with no link set.
+    #[test]
+    fn same_named_shapes_lead_to_each_other() {
+        let mut app = App::new(None, None);
+        assert!(app.show_diagram("Library system – packages"));
+        let pkgs = app.diagram().unwrap().id;
+        let pkg = app.diagram().unwrap().nodes.iter().find(|n| n.elem == "Package").unwrap().clone();
+        app.update_node(pkg.id, |n| n.link = None);
+        assert!(!app.open_shape(pkg.id), "no other diagram has this package yet");
+        assert!(app.show_diagram("Library system – classes"));
+        let classes = app.diagram().unwrap().id;
+        let folder = app.diagram_mut().unwrap().nodes.iter_mut().find(|n| n.elem == "Class").unwrap();
+        (folder.elem, folder.name) = ("Package".into(), format!("  {}  ", pkg.name.to_uppercase()));
+        let folder = folder.id;
+        assert!(app.show_diagram("Library system – packages"));
+        assert!(app.open_shape(pkg.id));
+        assert_eq!((app.diagram().unwrap().id, app.sel.clone()), (classes, vec![folder]));
+        assert_eq!(app.back, vec![pkgs]);
+    }
+
     /// Pasting more than BIG_PASTE shapes shows a notice until "Don't show again" is ticked.
     #[test]
     fn big_paste_shows_a_notice() {
@@ -3943,6 +4029,17 @@ mod tests {
         app.paste();
         assert!(app.big_paste.is_none());
     }
+}
+
+/// How a shape is matched across diagrams: its kind of element (package-like ones as one kind)
+/// and its name ignoring case. None for unnamed shapes and free-text ones such as notes.
+fn match_key(n: &Node) -> Option<(String, String)> {
+    let name = n.name.trim().to_lowercase();
+    if name.is_empty() || NOT_LINKED.contains(&n.elem.as_str()) {
+        return None;
+    }
+    let kind = if PACKAGE_LIKE.contains(&n.elem.as_str()) { "Package" } else { n.elem.as_str() };
+    Some((kind.to_string(), name))
 }
 
 /// Whole-name match with `*` and `?`, ignoring case: `?` is any one character, `*` any run,

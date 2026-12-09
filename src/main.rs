@@ -11,6 +11,7 @@ mod pinch;
 mod render;
 mod sample;
 mod shapes;
+mod update;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -58,6 +59,7 @@ fn main() -> eframe::Result<()> {
             }
         }
         app.pinch = pinch::start(cc);
+        app.start_update_check(&cc.egui_ctx);
         // Ctrl + and Ctrl - zoom the diagram; the interface size is a setting, not a key.
         cc.egui_ctx.options_mut(|o| {
             o.input_options.line_scroll_speed = app::WHEEL_LINE_PX;

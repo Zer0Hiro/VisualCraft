@@ -21,14 +21,16 @@ fn main() -> eframe::Result<()> {
     let mut open = None;
     let mut diagram: Option<String> = None;
     let mut dark = false;
+    let mut find: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
+            "--find" => find = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--screenshot out.png]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--screenshot out.png]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -57,6 +59,9 @@ fn main() -> eframe::Result<()> {
             if !app.show_diagram(name) {
                 eprintln!("Diagram \"{name}\" not found.");
             }
+        }
+        if let Some(text) = &find {
+            app.open_find(text);
         }
         app.pinch = pinch::start(cc);
         app.start_update_check(&cc.egui_ctx);

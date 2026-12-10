@@ -156,6 +156,7 @@ Each release has a `SHA256SUMS.txt` to check your download against.
 | Open | `Ctrl O` |
 | Save | `Ctrl S` |
 | Save as | `Ctrl Shift S` |
+| Find in all diagrams | `Ctrl F` |
 | Hide or show the sidebar | `Ctrl B` |
 | Hide or show the properties panel | `Ctrl Alt B` |
 | Zoom in / out | `Ctrl +` / `Ctrl -` |

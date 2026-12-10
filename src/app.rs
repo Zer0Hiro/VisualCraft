@@ -146,6 +146,8 @@ pub struct App {
     big_paste_quiet: bool,
     /// Diagrams (by id) that links were followed from, for Back (Alt ←).
     back: Vec<u64>,
+    /// The search over the whole project (Ctrl F), while it is open.
+    find: Option<Find>,
     frames: u64,
     screenshot_path: Option<PathBuf>,
     capture: Option<(Capture, u32)>,
@@ -229,6 +231,7 @@ impl App {
             big_paste: None,
             big_paste_quiet: false,
             back: vec![],
+            find: None,
             frames: 0,
             screenshot_path,
             capture: None,
@@ -1171,6 +1174,7 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas_fill(dark))).show(ui, |ui| self.canvas(ui));
 
         self.new_diagram_window(&ctx);
+        self.find_window(&ctx);
         self.settings_window(&ctx);
         self.rename_window(&ctx);
         self.confirm_window(&ctx);
@@ -1260,7 +1264,10 @@ impl App {
         if cmd(Key::N) {
             self.open_new_diagram();
         }
-        if typing || self.editing.is_some() {
+        if cmd(Key::F) {
+            self.open_find("");
+        }
+        if typing || self.editing.is_some() || self.find.is_some() {
             return;
         }
         if cmd_shift(Key::Z) || cmd(Key::Y) {
@@ -1404,7 +1411,7 @@ impl App {
             // The buttons on the right always fit; "Unsaved changes" and then the breadcrumb only
             // get the room that is left. (Measured from the cursor: a row's available width can
             // be the whole row.)
-            const ACTIONS: f32 = 252.0;
+            const ACTIONS: f32 = 286.0;
             const UNSAVED: f32 = 124.0;
             let room = ui.max_rect().right() - ui.cursor().left() - ACTIONS;
             let unsaved = self.dirty() && room > UNSAVED;
@@ -1441,6 +1448,9 @@ impl App {
         ui.spacing_mut().item_spacing.x = 6.0;
         if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad").clicked() {
             self.settings_open = !self.settings_open;
+        }
+        if icon_button(ui, Icon::Search, true, "Find a shape, a detail or a diagram (Ctrl+F)").clicked() {
+            self.open_find("");
         }
         if ui.add(primary_button(ui, "Save")).on_hover_text("Ctrl+S").clicked() {
             self.save(false, Pending::None);
@@ -1560,6 +1570,11 @@ impl App {
         }
         if ui.add_enabled(self.sel.len() == 1, egui::Button::new("Rename").shortcut_text("F2")).clicked() {
             self.start_editing_selected();
+            ui.close();
+        }
+        ui.separator();
+        if ui.add(egui::Button::new("Find…").shortcut_text("Ctrl+F")).clicked() {
+            self.open_find("");
             ui.close();
         }
     }
@@ -1976,7 +1991,7 @@ impl App {
         section(ui, "Linked diagrams");
         ui.add_space(4.0);
         if let Some(name) = back {
-            if ui.button(format!("← Back to {name}")).on_hover_text("Alt ←").clicked() {
+            if ui.button(format!("Back to {name}")).on_hover_text("Alt + Left arrow").clicked() {
                 self.go_back();
             }
         }
@@ -3385,6 +3400,7 @@ enum Icon {
     Redo,
     Sliders,
     Plus,
+    Search,
 }
 
 /// A button that is only a small line drawing, with a soft tile behind it on hover.
@@ -3422,6 +3438,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> egui:
             p.line_segment([c - vec2(5.5, 0.0), c + vec2(5.5, 0.0)], w);
             p.line_segment([c - vec2(0.0, 5.5), c + vec2(0.0, 5.5)], w);
         }
+        Icon::Search => paint_magnifier(p, c, 1.0, w),
     }
     resp.on_hover_text(tip)
 }
@@ -3821,9 +3838,527 @@ fn save_recent(list: &[PathBuf]) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Find: a search over every diagram of the project
+// ---------------------------------------------------------------------------
+
+/// The most results listed at once; a longer list says how many more there are.
+const FIND_LIMIT: usize = 300;
+
+/// The open search: what is typed, what it found, and which result is picked.
+#[derive(Default)]
+struct Find {
+    query: String,
+    /// The text `hits` were found for; the search runs again only when the text changes.
+    searched: Option<String>,
+    hits: Vec<FindHit>,
+    /// How many results there are in all (`hits` stops at FIND_LIMIT).
+    total: usize,
+    picked: usize,
+    /// Scroll the picked result into view (after the arrow keys moved it).
+    reveal: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum FindTarget {
+    Diagram,
+    Node(u64),
+    Edge(u64),
+}
+
+/// One search result: a shape, a connector or a whole diagram.
+#[derive(Clone)]
+struct FindHit {
+    diagram: u64,
+    target: FindTarget,
+    /// The name shown: the shape's, the connector's or the diagram's.
+    title: String,
+    /// What it is ("Class", "Association", "Class diagram").
+    kind: String,
+    /// The element drawn as its icon.
+    elem: String,
+    /// Where the text was found when not in the name: ("attribute", "- title : String").
+    hint: Option<(String, String)>,
+    /// Lower is better: 0 the whole name, 1 its start, 2 the start of a word, 3 inside the
+    /// name, 4 a connector's name, 5 a detail, 6 a description or an end label.
+    rank: u8,
+    /// Set on the first result of each group: the diagram's name and type, for the heading
+    /// (diagrams found by their own name share one group, "Diagrams").
+    heading: Option<(String, String)>,
+    tint: Color32,
+}
+
+/// Where `q` (already lower-case) first appears in `text`, whatever the case, as a byte range of
+/// `text`.
+fn match_range(text: &str, q: &str) -> Option<std::ops::Range<usize>> {
+    if q.is_empty() || text.len() < q.len() {
+        return None;
+    }
+    // Lower-case copy, remembering which character of `text` every byte came from.
+    let mut lower = String::with_capacity(text.len());
+    let mut from: Vec<usize> = Vec::with_capacity(text.len());
+    for (i, c) in text.char_indices() {
+        for l in c.to_lowercase() {
+            lower.push(l);
+            from.resize(lower.len(), i);
+        }
+    }
+    let start = lower.find(q)?;
+    let last = from[start + q.len() - 1];
+    let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
+    Some(from[start]..end)
+}
+
+/// How well a name matches: the whole name, its start, the start of a word, or somewhere inside.
+fn name_rank(name: &str, r: &std::ops::Range<usize>) -> u8 {
+    if r.start == 0 {
+        return if r.end == name.len() { 0 } else { 1 };
+    }
+    let word_start = name[..r.start].chars().next_back().is_some_and(|c| !c.is_alphanumeric());
+    if word_start { 2 } else { 3 }
+}
+
+/// One line around a match, short enough for a result row.
+fn snippet(text: &str, r: &std::ops::Range<usize>) -> String {
+    let mut start = 0;
+    if text[..r.start].chars().count() > 30 {
+        start = text[..r.start].char_indices().rev().nth(21).map_or(0, |(i, _)| i);
+    }
+    let cut: String = text[start..].chars().take(160).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if start > 0 { format!("…{}", cut.trim_start()) } else { cut }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Search every diagram for `query`: shape names first, then what hangs on a name (stereotype,
+/// attributes and operations, details, description), connector names and end labels, and diagram
+/// names. Results come grouped by diagram, the diagram with the best match first; with nothing
+/// typed, every diagram is listed. Also returns how many there were before the list was cut.
+fn find_in_project(project: &Project, cat: &Catalog, query: &str) -> (Vec<FindHit>, usize) {
+    let q = query.trim().to_lowercase();
+    let mut labels: HashMap<&str, String> = HashMap::new();
+    let mut groups: Vec<Vec<FindHit>> = vec![];
+    // Diagrams found by their own name are listed together.
+    let mut diagrams: Vec<FindHit> = vec![];
+    for d in &project.diagrams {
+        let kind = cat.diagram(&d.kind);
+        let tint = family_colour(kind.map_or("", |k| k.family.as_str())).gamma_multiply(0.15);
+        let mut hits: Vec<FindHit> = vec![];
+        let diagram_rank = if q.is_empty() { Some(0) } else { match_range(&d.name, &q).map(|r| name_rank(&d.name, &r)) };
+        if let Some(rank) = diagram_rank {
+            let elem = kind.and_then(|k| k.elements.iter().find(|e| !cat.spec(e).is_edge())).cloned().unwrap_or_default();
+            diagrams.push(FindHit { diagram: d.id, target: FindTarget::Diagram, title: one_line(&d.name), kind: kind_sentence(&d.kind), elem, hint: None, rank, heading: None, tint });
+        }
+        if !q.is_empty() {
+            for n in &d.nodes {
+                let Some((rank, hint)) = node_match(n, &q) else { continue };
+                let kind = labels.entry(n.elem.as_str()).or_insert_with(|| cat.spec(&n.elem).label).clone();
+                let title = if n.name.trim().is_empty() { format!("Unnamed {}", kind.to_lowercase()) } else { one_line(&n.name) };
+                hits.push(FindHit { diagram: d.id, target: FindTarget::Node(n.id), title, kind, elem: n.elem.clone(), hint, rank, heading: None, tint });
+            }
+            for e in &d.edges {
+                let fields = [(4, "", &e.name), (6, "start label", &e.from_label), (6, "end label", &e.to_label), (6, "description", &e.doc)];
+                let Some((rank, what, text, r)) = fields.iter().find_map(|(rank, what, text)| match_range(text, &q).map(|r| (*rank, *what, *text, r))) else { continue };
+                let end = |id: u64| d.node(id).map(|n| one_line(&n.name)).filter(|s| !s.is_empty()).unwrap_or_else(|| "?".into());
+                let between = format!("{} to {}", end(e.from), end(e.to));
+                let hint = if what.is_empty() { (String::new(), between.clone()) } else { (what.to_string(), snippet(text, &r)) };
+                let title = if e.name.trim().is_empty() { between } else { one_line(&e.name) };
+                let kind = labels.entry(e.elem.as_str()).or_insert_with(|| cat.spec(&e.elem).label).clone();
+                hits.push(FindHit { diagram: d.id, target: FindTarget::Edge(e.id), title, kind, elem: e.elem.clone(), hint: Some(hint), rank, heading: None, tint });
+            }
+        }
+        if !hits.is_empty() {
+            hits.sort_by_key(|h| h.rank);
+            hits[0].heading = Some((d.name.clone(), kind_sentence(&d.kind)));
+            groups.push(hits);
+        }
+    }
+    if !diagrams.is_empty() {
+        diagrams.sort_by_key(|h| h.rank);
+        diagrams[0].heading = Some(("Diagrams".to_string(), String::new()));
+        groups.push(diagrams);
+    }
+    groups.sort_by_key(|g| g[0].rank);
+    let mut hits: Vec<FindHit> = groups.into_iter().flatten().collect();
+    let total = hits.len();
+    hits.truncate(FIND_LIMIT);
+    (hits, total)
+}
+
+/// Whether a shape matches, how well, and where when it isn't in the name.
+fn node_match(n: &Node, q: &str) -> Option<(u8, Option<(String, String)>)> {
+    if let Some(r) = match_range(&n.name, q) {
+        return Some((name_rank(&n.name, &r), None));
+    }
+    let hint = |what: &str, text: &str, r: &std::ops::Range<usize>| Some((what.to_string(), snippet(text, r)));
+    if let Some(r) = match_range(&n.stereotype, q) {
+        return Some((5, hint("stereotype", &n.stereotype, &r)));
+    }
+    // A class keeps its attributes above the "--" line and its operations below.
+    let classy = matches!(n.elem.as_str(), "Class" | "Interface" | "Enumeration" | "DataType" | "Entity");
+    let mut part = 0;
+    for line in n.body.lines().map(str::trim) {
+        if line == "--" {
+            part += 1;
+        } else if let Some(r) = match_range(line, q) {
+            let what = match (classy, part) {
+                (true, 0) => "attribute",
+                (true, 1) => "operation",
+                _ => "text",
+            };
+            return Some((5, hint(what, line, &r)));
+        }
+    }
+    for (key, value) in &n.props {
+        if let Some((line, r)) = value.lines().find_map(|l| match_range(l, q).map(|r| (l, r))) {
+            return Some((5, hint(&key.to_lowercase(), line, &r)));
+        }
+    }
+    let (line, r) = n.doc.lines().find_map(|l| match_range(l, q).map(|r| (l, r)))?;
+    Some((6, hint("description", line, &r)))
+}
+
+/// One line of text with the part that matched the search marked in teal.
+fn marked(text: &str, q: &str, size: f32, colour: Color32, dark: bool, max_width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    let plain = egui::TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
+    match match_range(text, q) {
+        Some(r) => {
+            let teal = if dark { Color32::from_rgb(94, 200, 188) } else { ACCENT };
+            let lit = egui::TextFormat { color: teal, background: ACCENT.gamma_multiply(if dark { 0.34 } else { 0.13 }), ..plain.clone() };
+            job.append(&text[..r.start], 0.0, plain.clone());
+            job.append(&text[r.clone()], 0.0, lit);
+            job.append(&text[r.end..], 0.0, plain);
+        }
+        None => job.append(text, 0.0, plain),
+    }
+    job
+}
+
+/// A magnifying glass centred on `c`.
+fn paint_magnifier(p: &egui::Painter, c: Pos2, scale: f32, stroke: Stroke) {
+    p.circle_stroke(c + vec2(-1.5, -1.5) * scale, 4.6 * scale, stroke);
+    p.line_segment([c + vec2(2.0, 2.0) * scale, c + vec2(6.0, 6.0) * scale], stroke);
+}
+
+/// A key drawn as a small cap, with what it does beside it.
+fn key_hint(ui: &mut egui::Ui, key: &str, does: &str) {
+    let dark = ui.visuals().dark_mode;
+    // The font has no arrows, so those are drawn: which way each points.
+    let arrow = match key {
+        "↑" => Some(vec2(0.0, -1.0)),
+        "↓" => Some(vec2(0.0, 1.0)),
+        "←" => Some(vec2(-1.0, 0.0)),
+        _ => None,
+    };
+    let galley = ui.painter().layout_no_wrap(if arrow.is_some() { String::new() } else { key.to_string() }, FontId::proportional(11.5), icon_ink(dark));
+    let (cap, _) = ui.allocate_exact_size(vec2((galley.size().x + 12.0).max(22.0), 20.0), Sense::hover());
+    let p = ui.painter();
+    p.rect(cap, CornerRadius::same(5), canvas_fill(dark), Stroke::new(1.0, hairline(dark)), StrokeKind::Inside);
+    if let Some(d) = arrow {
+        let (c, side, w) = (cap.center(), vec2(d.y, d.x), Stroke::new(1.3, icon_ink(dark)));
+        p.line_segment([c - d * 4.0, c + d * 4.0], w);
+        p.add(egui::Shape::line(vec![c + d * 0.8 + side * 3.2, c + d * 4.0, c + d * 0.8 - side * 3.2], w));
+    } else {
+        p.galley(cap.center() - galley.size() / 2.0, galley, icon_ink(dark));
+    }
+    if does.is_empty() {
+        ui.add_space(4.0);
+    } else {
+        ui.add_space(7.0);
+        ui.label(RichText::new(does).size(12.0).color(muted(dark)));
+        ui.add_space(14.0);
+    }
+}
+
+impl App {
+    /// Open the search with `query` typed in (Ctrl F opens it empty).
+    pub fn open_find(&mut self, query: &str) {
+        let busy = self.new_diagram.is_some() || self.rename_diagram.is_some() || self.big_paste.is_some() || !matches!(self.confirm, Pending::None);
+        if self.find.is_none() && !busy {
+            self.find = Some(Find { query: query.to_string(), ..Default::default() });
+        }
+    }
+
+    /// Go to a search result: open its diagram, select the shape or connector and centre the
+    /// view on it. Alt ← returns to where the search started.
+    fn open_find_hit(&mut self, hit: &FindHit) {
+        let before = self.diagram().map(|d| d.id);
+        match hit.target {
+            FindTarget::Diagram => self.follow_to(hit.diagram, None),
+            FindTarget::Node(id) => self.follow_to(hit.diagram, Some(id)),
+            FindTarget::Edge(id) => {
+                self.follow_link(hit.diagram);
+                let ends = self.diagram().filter(|d| d.id == hit.diagram).and_then(|d| {
+                    let e = d.edge(id)?;
+                    Some(d.node(e.from)?.rect().union(d.node(e.to)?.rect()))
+                });
+                if let Some(r) = ends {
+                    self.sel = vec![id];
+                    let zoom = self.views.get(&hit.diagram).map_or(1.0, |v| v.1);
+                    self.set_view_state(self.canvas_rect.size() / 2.0 - r.center().to_vec2() * zoom, zoom);
+                }
+            }
+        }
+        let here = self.diagram().filter(|d| d.id == hit.diagram).map(|d| d.name.clone());
+        if let (Some(name), true) = (here, before.is_some() && before != Some(hit.diagram)) {
+            self.status = format!("Opened “{name}” · Alt + Left arrow goes back");
+        }
+    }
+
+    /// The search: a field floating over the window with its results underneath, grouped by
+    /// diagram. ↑ ↓ move, Enter opens, Esc closes.
+    fn find_window(&mut self, ctx: &egui::Context) {
+        let Some(mut f) = self.find.take() else { return };
+        let dark = self.dark;
+        let screen = ctx.content_rect();
+        let mut close = false;
+        let mut open: Option<usize> = None;
+
+        // Everything behind dims a little; a click there closes the search.
+        egui::Area::new(egui::Id::unique("find-shade")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+            let (rect, r) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(if dark { 120 } else { 56 }));
+            close |= r.clicked();
+        });
+
+        // The keys that steer the list never reach the text field.
+        let key = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        close |= key(Key::Escape);
+        let enter = key(Key::Enter);
+        let step = key(Key::ArrowDown) as i32 - key(Key::ArrowUp) as i32 + 8 * (key(Key::PageDown) as i32 - key(Key::PageUp) as i32);
+
+        if f.searched.as_deref() != Some(f.query.as_str()) {
+            (f.hits, f.total) = find_in_project(&self.project, &self.cat, &f.query);
+            f.searched = Some(f.query.clone());
+            f.picked = 0;
+            f.reveal = true;
+        }
+        if step != 0 && !f.hits.is_empty() {
+            f.picked = (f.picked as i32 + step).clamp(0, f.hits.len() as i32 - 1) as usize;
+            f.reveal = true;
+        }
+        if enter && f.picked < f.hits.len() {
+            open = Some(f.picked);
+        }
+
+        let q = f.query.trim().to_lowercase();
+        let width = 640.0_f32.min(screen.width() - 32.0);
+        let top = screen.top() + (screen.height() * 0.13).clamp(56.0, 120.0);
+        let list_height = (screen.bottom() - top - 150.0).clamp(120.0, 456.0);
+        let pal = self.palette();
+        let shadow = egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: Color32::from_black_alpha(if dark { 150 } else { 50 }) };
+        let frame = egui::Frame::new().fill(panel_fill(dark)).stroke(Stroke::new(1.0, hairline(dark))).corner_radius(12).shadow(shadow);
+        egui::Area::new(egui::Id::unique("find")).order(egui::Order::Foreground).fixed_pos(pos2(screen.center().x - width / 2.0, top)).show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let rule = |ui: &mut egui::Ui| {
+                    let (line, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+                    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, hairline(dark)));
+                };
+
+                // The field: a magnifying glass, the text, and how much was found.
+                ui.allocate_ui_with_layout(vec2(width, 54.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add_space(18.0);
+                    let (glass, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                    paint_magnifier(ui.painter(), glass.center(), 1.15, Stroke::new(1.6, muted(dark)));
+                    ui.add_space(10.0);
+                    let count = match (q.is_empty(), f.total) {
+                        (true, 1) => "1 diagram".to_string(),
+                        (true, n) => format!("{n} diagrams"),
+                        (false, 0) => String::new(),
+                        (false, 1) => "1 result".to_string(),
+                        (false, n) => format!("{n} results"),
+                    };
+                    let field = egui::TextEdit::singleline(&mut f.query)
+                        .hint_text(RichText::new("Search shapes, details and diagrams").color(muted(dark).gamma_multiply(0.8)))
+                        .font(FontId::proportional(17.0))
+                        .text_color(ink(dark))
+                        .frame(egui::Frame::NONE)
+                        .margin(Vec2::ZERO)
+                        .desired_width(width - 48.0 - 130.0);
+                    // Placed by hand: a bare field in a centred row sits a little too high.
+                    let field = ui.allocate_ui_with_layout(vec2(width - 48.0 - 130.0, 54.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        ui.add_space(17.0);
+                        ui.add(field)
+                    });
+                    let field = field.inner;
+                    if !field.has_focus() {
+                        field.request_focus();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(18.0);
+                        ui.label(RichText::new(count).size(12.5).color(muted(dark)));
+                    });
+                });
+                rule(ui);
+
+                egui::ScrollArea::vertical().id_salt("find-results").max_height(list_height).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.set_width(width);
+                    if f.hits.is_empty() {
+                        ui.add_space(30.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new(format!("Nothing matches “{}”", f.query.trim())).size(14.5).color(ink(dark)));
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Names, attributes and operations, details, descriptions and connector labels are searched.").size(12.5).color(muted(dark)));
+                        });
+                        ui.add_space(32.0);
+                        return;
+                    }
+                    ui.add_space(6.0);
+                    // The pointer picks a row only when it moves, so it never fights the arrow keys.
+                    let moved = self.screenshot_path.is_none() && ui.input(|i| i.pointer.delta() != Vec2::ZERO);
+                    let grey = muted(dark);
+                    for (i, hit) in f.hits.iter().enumerate() {
+                        if let Some((name, kind)) = hit.heading.clone() {
+                            let (row, _) = ui.allocate_exact_size(vec2(width, if i == 0 { 26.0 } else { 36.0 }), Sense::hover());
+                            if ui.is_rect_visible(row) {
+                                let y = row.bottom() - 13.0;
+                                let p = ui.painter();
+                                let kind = p.layout_no_wrap(kind, FontId::proportional(11.5), grey.gamma_multiply(0.85));
+                                let mut job = egui::text::LayoutJob::default();
+                                job.wrap = egui::text::TextWrapping { max_width: width - 52.0 - kind.size().x, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                                job.append(&one_line(&name).to_uppercase(), 0.0, egui::TextFormat { font_id: FontId::proportional(11.0), color: grey, extra_letter_spacing: 0.9, ..Default::default() });
+                                let name = p.layout_job(job);
+                                p.galley(pos2(row.left() + 18.0, y - name.size().y / 2.0), name, grey);
+                                p.galley(pos2(row.right() - 18.0 - kind.size().x, y - kind.size().y / 2.0), kind, grey);
+                            }
+                        }
+                        let tall = hit.hint.is_some();
+                        let (row, r) = ui.allocate_exact_size(vec2(width, if tall { 50.0 } else { 38.0 }), Sense::click());
+                        if r.hovered() && moved && f.picked != i {
+                            f.picked = i;
+                        }
+                        if r.clicked() {
+                            open = Some(i);
+                        }
+                        if f.reveal && f.picked == i {
+                            ui.scroll_to_rect(row.expand2(vec2(0.0, 40.0)), None);
+                        }
+                        if !ui.is_rect_visible(row) {
+                            continue;
+                        }
+                        let p = ui.painter();
+                        let inner = row.shrink2(vec2(6.0, 1.0));
+                        if f.picked == i {
+                            p.rect_filled(inner, CornerRadius::same(7), row_fill(dark));
+                        }
+                        let tile = Rect::from_center_size(pos2(inner.left() + 12.0 + 17.0, inner.center().y), vec2(34.0, 28.0));
+                        p.rect_filled(tile, CornerRadius::same(6), hit.tint);
+                        if !hit.elem.is_empty() {
+                            paint_icon(p, &self.cat.spec(&hit.elem), tile.shrink2(vec2(6.0, 6.0)), &pal, None);
+                        }
+                        let x = tile.right() + 12.0;
+                        let kind = p.layout_no_wrap(hit.kind.clone(), FontId::proportional(12.0), grey);
+                        let room = inner.right() - 14.0 - kind.size().x - 16.0 - x;
+                        p.galley(pos2(inner.right() - 14.0 - kind.size().x, inner.center().y - kind.size().y / 2.0), kind, grey);
+                        let title = p.layout_job(marked(&hit.title, &q, 14.5, ink(dark), dark, room));
+                        let y = if tall { inner.top() + 15.0 } else { inner.center().y };
+                        p.galley(pos2(x, y - title.size().y / 2.0), title, ink(dark));
+                        if let Some((what, text)) = &hit.hint {
+                            let y = inner.top() + 34.0;
+                            let mut x = x;
+                            if !what.is_empty() {
+                                let lead = p.layout_no_wrap(format!("in {what}:  "), FontId::proportional(12.0), grey.gamma_multiply(0.85));
+                                let w = lead.size().x;
+                                p.galley(pos2(x, y - lead.size().y / 2.0), lead, grey);
+                                x += w;
+                            }
+                            let found = p.layout_job(marked(text, &q, 12.0, grey, dark, (inner.right() - 14.0 - x).max(40.0)));
+                            p.galley(pos2(x, y - found.size().y / 2.0), found, grey);
+                        }
+                    }
+                    ui.add_space(6.0);
+                });
+                f.reveal = false;
+
+                rule(ui);
+                ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add_space(16.0);
+                    key_hint(ui, "↑", "");
+                    key_hint(ui, "↓", "Move");
+                    key_hint(ui, "Enter", "Open");
+                    key_hint(ui, "Esc", "Close");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(4.0);
+                        if f.total > f.hits.len() {
+                            ui.add_space(14.0);
+                            ui.label(RichText::new(format!("Showing the first {} · type more to narrow down", f.hits.len())).size(12.0).color(muted(dark)));
+                        } else {
+                            // Laid out from the right: the words, then the two keys before them.
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add_space((ui.available_width() - 132.0).max(0.0));
+                                key_hint(ui, "Alt", "");
+                                key_hint(ui, "←", "Go back");
+                            });
+                        }
+                    });
+                });
+            });
+        });
+
+        if let Some(hit) = open.and_then(|i| f.hits.get(i)).cloned() {
+            self.open_find_hit(&hit);
+        } else if !close {
+            self.find = Some(f);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Find looks through names and what hangs on them, best matches first, and opening a
+    /// result goes to its diagram with the shape selected.
+    #[test]
+    fn find_searches_names_and_details_and_opens_the_result() {
+        let mut app = App::new(None, None);
+        let (hits, total) = find_in_project(&app.project, &app.cat, "bOOk");
+        assert_eq!(total, hits.len());
+        assert_eq!(hits[0].title, "Book", "the exact name comes first");
+        assert_eq!(hits[0].rank, 0);
+        assert!(hits[0].heading.is_some() && hits[0].hint.is_none());
+        assert!(matches!(hits[0].target, FindTarget::Node(_)));
+        // Results of one diagram stay together.
+        let mut seen: Vec<u64> = hits.iter().map(|h| h.diagram).collect();
+        seen.dedup();
+        let mut sorted = seen.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(seen.len(), sorted.len());
+
+        // Text that is only in a detail of a shape finds that shape, and says where.
+        let last = app.project.diagrams.len() - 1;
+        assert_ne!(app.current, last);
+        let (diagram, shape) = (app.project.diagrams[last].id, app.project.diagrams[last].nodes[0].id);
+        app.project.diagrams[last].nodes[0].set_prop("Author", "Zebediah Quince".into());
+        app.project.diagrams[last].nodes[0].doc = "First line\nKept by the night porter".into();
+        let (hits, _) = find_in_project(&app.project, &app.cat, "quince");
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].diagram, hits[0].target), (diagram, FindTarget::Node(shape)));
+        assert_eq!(hits[0].hint, Some(("author".to_string(), "Zebediah Quince".to_string())));
+        let (porter, _) = find_in_project(&app.project, &app.cat, "NIGHT PORTER");
+        assert_eq!(porter[0].hint.as_ref().unwrap().0, "description");
+        assert!(find_in_project(&app.project, &app.cat, "no such thing anywhere").0.is_empty());
+        // With nothing typed every diagram is offered.
+        assert_eq!(find_in_project(&app.project, &app.cat, " ").0.len(), app.project.diagrams.len());
+
+        let here = app.diagram().unwrap().id;
+        app.open_find("quince");
+        assert!(app.find.is_some());
+        app.open_find_hit(&hits[0]);
+        assert_eq!(app.diagram().unwrap().id, diagram);
+        assert_eq!(app.sel, vec![shape]);
+        assert_eq!(app.back, vec![here], "Back returns to where the search started");
+
+        assert_eq!(match_range("Größe der Bücher", "bü"), Some(12..15));
+        assert_eq!(match_range("İstanbul", "stan"), Some(2..6));
+    }
 
     fn sheet(name: &str) -> serde_json::Value {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/mechanics.json")).unwrap();

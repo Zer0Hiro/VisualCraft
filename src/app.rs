@@ -1759,12 +1759,13 @@ impl App {
             let base = theme::bar_wash(dark);
             let v = ui.visuals_mut();
             let wash = |a: u16| Color32::from_rgba_unmultiplied(255, 255, 255, a.min(255) as u8);
-            for (w, more) in [(&mut v.widgets.inactive, 0), (&mut v.widgets.hovered, 28), (&mut v.widgets.active, 44), (&mut v.widgets.open, 28)] {
+            for (w, more) in [(&mut v.widgets.inactive, 0), (&mut v.widgets.hovered, 14), (&mut v.widgets.active, 30), (&mut v.widgets.open, 14)] {
                 w.weak_bg_fill = wash(base + more);
                 w.bg_fill = wash(base + more);
-                // The rim brightens with the fill, like light catching the edge of glass.
-                w.bg_stroke = Stroke::new(1.0, wash(base + 60 + more * 3));
+                w.bg_stroke = Stroke::new(1.0, wash(base + 60));
             }
+            // Under the pointer a bar button is a plain pane of glass, with no edge.
+            v.widgets.hovered.bg_stroke = Stroke::NONE;
             ui.spacing_mut().item_spacing.x = 2.0;
             let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
             paint_logo(ui.painter(), logo, ink);
@@ -3968,7 +3969,7 @@ fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
         // The bright accent of the dark mode wants a dark tick.
         p.add(egui::Shape::line(tick, Stroke::new(1.7, theme::on_accent(dark))));
     } else {
-        let line = if resp.hovered() { muted(dark) } else { ui.visuals().widgets.hovered.bg_stroke.color };
+        let line = if resp.hovered() { muted(dark) } else { ui.visuals().widgets.inactive.bg_stroke.color };
         p.rect(b, CornerRadius::same(4), ui.visuals().text_edit_bg_color(), Stroke::new(1.0, line), StrokeKind::Inside);
     }
     p.galley(pos2(b.right() + 9.0, rect.center().y - galley.size().y / 2.0), galley, colour);
@@ -4071,14 +4072,8 @@ const CARD_ROUND: u8 = 14;
 /// A pane of glass over `rect`, for a button or a row under the pointer: a see-through fill, a
 /// thin rim and a bright line along the top. `lit` (0 to 1) fades it in.
 fn paint_glass(p: &egui::Painter, rect: Rect, round: u8, lit: f32, dark: bool) {
-    if lit <= 0.0 {
-        return;
-    }
-    let (fill, rim, shine) = theme::glass_hover(dark);
-    p.rect(rect, CornerRadius::same(round), fill.gamma_multiply(lit), Stroke::new(1.0, rim.gamma_multiply(lit)), StrokeKind::Inside);
-    let inset = round as f32 * 0.7 + 1.0;
-    if rect.width() > inset * 2.0 + 2.0 {
-        p.line_segment([pos2(rect.left() + inset, rect.top() + 1.0), pos2(rect.right() - inset, rect.top() + 1.0)], Stroke::new(1.0, shine.gamma_multiply(lit)));
+    if lit > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(round), theme::glass_hover(dark).gamma_multiply(lit));
     }
 }
 
@@ -4155,11 +4150,11 @@ fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
     visuals.widgets.inactive.weak_bg_fill = panel;
     visuals.widgets.inactive.bg_fill = panel;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
-    // Under the pointer a button turns to glass: a see-through tint with a light rim.
-    let (glass, rim, _) = theme::glass_hover(dark);
+    // Under the pointer a button turns to clear glass: a faint see-through tint, no edge.
+    let glass = theme::glass_hover(dark);
     visuals.widgets.hovered.weak_bg_fill = glass;
     visuals.widgets.hovered.bg_fill = glass;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, theme::over(rim, edge));
+    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     visuals.widgets.open.weak_bg_fill = glass;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, edge);
     visuals.widgets.active.weak_bg_fill = hover;

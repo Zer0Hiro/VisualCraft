@@ -486,16 +486,16 @@ fn glass_shows(dark: bool) -> f32 {
     1.0 - (1.0 - glass_copy(dark)).powi(GLASS_COPIES as i32)
 }
 
-/// A button or a row under the pointer, as a pane of glass: its see-through fill, the rim around
-/// it, and the bright line along its top.
-pub fn glass_hover(dark: bool) -> (Color32, Color32, Color32) {
+/// A button or a row under the pointer, as a pane of clear glass: a faint see-through tint with
+/// no edge around it.
+pub fn glass_hover(dark: bool) -> Color32 {
     let glass = |c: Color32, a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
     if dark {
         let light = if catppuccin() { flavour(true).text } else { Color32::WHITE };
-        (glass(mix(light, accent(), 0.25), 30), glass(light, 46), glass(Color32::WHITE, 96))
+        glass(mix(light, accent(), 0.25), 18)
     } else {
         let tint = if catppuccin() { flavour(false).mauve } else { STRONG };
-        (glass(tint, 24), glass(tint, 46), glass(Color32::WHITE, 235))
+        glass(tint, 14)
     }
 }
 
@@ -606,7 +606,7 @@ mod tests {
                     let ground = over(glass_fill(dark), soft);
                     assert!(contrast(ink(dark), ground) > 4.5, "{look:?} {dark} ink on glass over {under:?}");
                     assert!(contrast(muted(dark), ground) > 3.0, "{look:?} {dark} muted on glass over {under:?}");
-                    let lit = over(glass_hover(dark).0, ground);
+                    let lit = over(glass_hover(dark), ground);
                     assert!(contrast(ink(dark), lit) > 4.0, "{look:?} {dark} ink on a lit button over {under:?}");
                 }
             }

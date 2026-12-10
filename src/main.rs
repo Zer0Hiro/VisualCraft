@@ -14,6 +14,7 @@ mod pinch;
 mod render;
 mod sample;
 mod shapes;
+mod theme;
 mod update;
 
 use eframe::egui;
@@ -43,12 +44,17 @@ fn main() -> eframe::Result<()> {
     let mut page = pdf::PageSize::Fit;
     let mut zoom: Option<f32> = None;
     let mut text_pane: Option<String> = None;
+    let mut select: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
+            "--theme" => match args.next().as_deref().and_then(theme::Theme::parse) {
+                Some(t) => theme::set(t),
+                None => eprintln!("Themes: {}", theme::Theme::ALL.map(|t| t.name()).join(", ")),
+            },
             "--find" => find = args.next(),
             "--pdf" => pdf_out = args.next().map(PathBuf::from),
             "--all-diagrams" => all_diagrams = true,
@@ -59,8 +65,9 @@ fn main() -> eframe::Result<()> {
             },
             "--zoom" => zoom = args.next().and_then(|z| z.parse().ok()),
             "--text-pane" => text_pane = args.next(),
+            "--select" => select = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme classic|brand|soft|vivid|calm] [--find TEXT] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -108,6 +115,11 @@ fn main() -> eframe::Result<()> {
         if let Some(name) = &diagram {
             if !app.show_diagram(name) {
                 eprintln!("Diagram \"{name}\" not found.");
+            }
+        }
+        if let Some(name) = &select {
+            if !app.select_named(name) {
+                eprintln!("Shape \"{name}\" not found.");
             }
         }
         app.start_zoom = zoom;

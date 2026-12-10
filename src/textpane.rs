@@ -419,7 +419,7 @@ fn keyword_ink(dark: bool) -> Color32 {
     if dark {
         Color32::from_rgb(94, 200, 188)
     } else {
-        ACCENT
+        accent()
     }
 }
 

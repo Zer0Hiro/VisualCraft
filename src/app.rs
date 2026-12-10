@@ -8,6 +8,7 @@ use crate::layout;
 use crate::pdf;
 use crate::render::{self, Palette, View};
 use crate::shapes;
+use crate::theme::{self, accent, accent_ink, canvas_fill, family_colour, hairline, icon_ink, ink, muted, panel_fill, row_fill, Theme};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Key,
     Modifiers, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
@@ -33,7 +34,6 @@ const ZOOM_STEP: f32 = 0.1;
 /// scroll amount of 3.
 pub const WHEEL_LINE_PX: f32 = 30.0;
 /// A dark teal: the colour of whatever is selected or being dragged.
-const ACCENT: Color32 = Color32::from_rgb(15, 118, 110);
 /// How long a message stays on the canvas before it fades away.
 const TOAST_SECS: f32 = 6.0;
 
@@ -167,6 +167,9 @@ pub struct App {
     capture: Option<(Capture, u32)>,
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
     hide_selection: bool,
+    /// A shape just jumped to (from a search result or a link) and when its highlight began;
+    /// the time is filled in by the first frame that draws it.
+    pulse: Option<(u64, Option<f64>)>,
     /// Shapes being moved or resized catch on the edges, centres and gaps of those around them.
     align_guides: bool,
     /// What lines up right now, drawn while dragging.
@@ -175,7 +178,8 @@ pub struct App {
     minimap: crate::minimap::Minimap,
     /// `--zoom`: the zoom a screenshot is taken at, instead of fitting the diagram.
     pub start_zoom: Option<f32>,
-    style_applied: Option<bool>,
+    /// The mode, theme and accent the style was last built for.
+    style_applied: Option<(bool, Theme, Color32)>,
     file_window: Option<FileWindow>,
     /// Set when the window should close at the next frame (after a save on quit).
     close_now: bool,
@@ -261,6 +265,7 @@ impl App {
             capture: None,
             captured: Arc::new(Mutex::new(None)),
             hide_selection: false,
+            pulse: None,
             align_guides: true,
             guides: Default::default(),
             show_minimap: true,
@@ -1191,9 +1196,12 @@ impl App {
             ctx.set_zoom_factor(self.ui_scale);
         }
         self.autosave(&ctx);
-        if self.style_applied != Some(self.dark) {
+        let family = self.diagram().and_then(|d| self.cat.diagram(&d.kind)).map(|d| d.family.clone()).unwrap_or_default();
+        theme::set_frame(self.dark, &family);
+        let look = (self.dark, theme::get(), accent());
+        if self.style_applied != Some(look) {
             apply_style(&ctx, self.dark);
-            self.style_applied = Some(self.dark);
+            self.style_applied = Some(look);
         }
         self.frames += 1;
         self.handle_close(&ctx);
@@ -1218,17 +1226,46 @@ impl App {
         // run the full width, the sidebar and properties stand between them beside the canvas.
         let dark = self.dark;
         let flat = |left: i8, right: i8, top: i8, bottom: i8| egui::Frame::new().fill(panel_fill(dark)).inner_margin(egui::Margin { left, right, top, bottom });
-        egui::Panel::top("menu").show_separator_line(true).frame(flat(14, 10, 0, 0)).exact_size(44.0).show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("status").show_separator_line(true).frame(flat(12, 10, 0, 0)).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
+        // In a theme with cards the side panels are rounded and float on a backdrop that also
+        // lies under the canvas; the bars keep their full width.
+        let cards = theme::cards();
+        let card = |left: i8, right: i8, top: i8, outer: egui::Margin| {
+            if cards {
+                egui::Frame::new().fill(panel_fill(dark)).corner_radius(14).shadow(theme::card_shadow(dark)).outer_margin(outer).inner_margin(egui::Margin { left, right, top, bottom: 6 })
+            } else {
+                flat(left, right, top, 0)
+            }
+        };
+        if let Some((from, to)) = theme::backdrop(dark) {
+            theme::paint_diagonal(ui.painter(), ctx.content_rect(), from, to);
+        }
+        let bar = theme::bar_fill(dark);
+        let (bar_frame, status_frame) = if bar.len() > 1 || cards { (flat(14, 10, 0, 0).fill(Color32::TRANSPARENT), flat(12, 10, 0, 0).fill(if cards { Color32::TRANSPARENT } else { panel_fill(dark) })) } else { (flat(14, 10, 0, 0), flat(12, 10, 0, 0)) };
+        egui::Panel::top("menu").show_separator_line(bar.len() == 1).frame(bar_frame).exact_size(44.0).show(ui, |ui| {
+            if bar.len() > 1 {
+                let whole = ui.max_rect().expand2(vec2(14.0, 0.0)).with_min_x(0.0).with_max_x(ui.ctx().content_rect().right());
+                theme::paint_gradient(ui.painter(), whole, &bar);
+            }
+            if theme::get() == Theme::Brand {
+                let r = ui.max_rect();
+                let line = Rect::from_min_max(pos2(0.0, r.bottom() - 2.0), pos2(ui.ctx().content_rect().right(), r.bottom()));
+                theme::paint_trio_line(ui.painter(), line);
+            }
+            self.top_bar(ui)
+        });
+        egui::Panel::bottom("status").show_separator_line(!cards).frame(status_frame).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
         if !self.hide_left {
-            egui::Panel::left("left").show_separator_line(true).frame(flat(8, 8, 12, 0)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
+            let outer = egui::Margin { left: 10, right: 4, top: 10, bottom: 2 };
+            egui::Panel::left("left").show_separator_line(!cards).frame(card(8, 8, 12, outer)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
         }
         self.text_panel(ui);
         // On narrow screens the properties panel only opens for a selection, leaving room to draw.
         if !self.hide_right && (wide || self.show_props || !self.sel.is_empty()) {
-            egui::Panel::right("right").show_separator_line(true).frame(flat(16, 16, 14, 0)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
+            let outer = egui::Margin { left: 4, right: 10, top: 10, bottom: 2 };
+            egui::Panel::right("right").show_separator_line(!cards).frame(card(16, 16, 14, outer)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas_fill(dark))).show(ui, |ui| self.canvas(ui));
+        let canvas = if cards { Color32::TRANSPARENT } else { canvas_fill(dark) };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas)).show(ui, |ui| self.canvas(ui));
 
         self.new_diagram_window(&ctx);
         self.find_window(&ctx);
@@ -1428,15 +1465,34 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         use egui::containers::menu::MenuButton;
         fn menu(label: &str) -> MenuButton<'_> {
-            MenuButton::from_button(egui::Button::new(RichText::new(label).size(14.0)).frame_when_inactive(false))
+            let mut text = RichText::new(label).size(14.0);
+            if theme::bar_is_coloured() {
+                text = text.color(Color32::WHITE);
+            }
+            MenuButton::from_button(egui::Button::new(text).frame_when_inactive(false))
         }
         let dark = self.dark;
+        let (ink, muted) = (theme::bar_ink(dark), theme::bar_muted(dark));
         ui.horizontal_centered(|ui| {
+            if let Some(base) = theme::bar_wash(dark) {
+                // Buttons on a coloured or gradient bar: a wash of white, not the panel's fill.
+                let v = ui.visuals_mut();
+                let wash = |a: u16| Color32::from_rgba_unmultiplied(255, 255, 255, a.min(255) as u8);
+                for (w, more) in [(&mut v.widgets.inactive, 0), (&mut v.widgets.hovered, 28), (&mut v.widgets.active, 44), (&mut v.widgets.open, 28)] {
+                    w.weak_bg_fill = wash(base + more);
+                    w.bg_fill = wash(base + more);
+                    w.bg_stroke = Stroke::new(1.0, wash(base + 60));
+                }
+            }
             ui.spacing_mut().item_spacing.x = 2.0;
             let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-            paint_logo(ui.painter(), logo, ink(dark));
-            ui.add_space(4.0);
-            bold_label(ui, "VisualCraft", 15.0, ink(dark));
+            if theme::bar_is_coloured() {
+                // The mark keeps its own colours, so it sits on a white tile.
+                ui.painter().rect_filled(logo.expand(4.0), CornerRadius::same(7), Color32::WHITE);
+            }
+            paint_logo(ui.painter(), logo, ink);
+            ui.add_space(if theme::bar_is_coloured() { 8.0 } else { 4.0 });
+            bold_label(ui, "VisualCraft", 15.0, ink);
             ui.add_space(12.0);
             menu("File").ui(ui, |ui| self.file_menu(ui));
             menu("Edit").ui(ui, |ui| self.edit_menu(ui));
@@ -1486,7 +1542,7 @@ impl App {
             if crumb > 90.0 {
                 ui.add_space(10.0);
                 let (bar, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
-                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, hairline(dark)));
+                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, if theme::bar_is_coloured() { muted.gamma_multiply(0.5) } else { hairline(dark) }));
                 ui.add_space(12.0);
                 let here = self.diagram().map(|d| d.name.clone()).unwrap_or_default();
                 let project = self.project.name.clone();
@@ -1495,13 +1551,13 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     // With little room the diagram's name alone says where you are.
                     if crumb > 280.0 || here.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(project).color(muted(dark)).size(14.0)).truncate());
+                        ui.add(egui::Label::new(RichText::new(project).color(muted).size(14.0)).truncate());
                     }
                     if !here.is_empty() {
                         if crumb > 280.0 {
-                            ui.label(RichText::new("/").color(muted(dark)).size(14.0));
+                            ui.label(RichText::new("/").color(muted).size(14.0));
                         }
-                        ui.add(egui::Label::new(RichText::new(here).color(ink(dark)).size(14.0)).truncate());
+                        ui.add(egui::Label::new(RichText::new(here).color(ink).size(14.0)).truncate());
                     }
                 });
             }
@@ -1513,26 +1569,28 @@ impl App {
     /// note, then redo and undo.
     fn save_group(&mut self, ui: &mut egui::Ui, unsaved: bool) {
         ui.spacing_mut().item_spacing.x = 6.0;
-        if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad").clicked() {
+        let dark = self.dark;
+        let on_bar = theme::bar_is_coloured().then(|| theme::bar_ink(dark));
+        if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad", on_bar).clicked() {
             self.settings_open = !self.settings_open;
         }
-        if icon_button(ui, Icon::Search, true, "Find a shape, a detail or a diagram (Ctrl+F)").clicked() {
+        if icon_button(ui, Icon::Search, true, "Find a shape, a detail or a diagram (Ctrl+F)", on_bar).clicked() {
             self.open_find("");
         }
-        if ui.add(primary_button(ui, "Save")).on_hover_text("Ctrl+S").clicked() {
+        if primary(ui, "Save", true).on_hover_text("Ctrl+S").clicked() {
             self.save(false, Pending::None);
         }
-        ui.menu_button(RichText::new("Export").size(14.0), |ui| self.export_menu(ui));
+        ui.menu_button(RichText::new("Export").size(14.0).color(theme::bar_ink(dark)), |ui| self.export_menu(ui));
         if unsaved {
             ui.add_space(8.0);
-            ui.label(RichText::new("Unsaved changes").size(13.0).color(muted(self.dark)));
+            ui.label(RichText::new("Unsaved changes").size(13.0).color(theme::bar_muted(dark)));
             ui.add_space(8.0);
         }
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), "Redo (Ctrl+Y)").clicked() {
+        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), "Redo (Ctrl+Y)", on_bar).clicked() {
             self.do_redo();
         }
-        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), "Undo (Ctrl+Z)").clicked() {
+        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), "Undo (Ctrl+Z)", on_bar).clicked() {
             self.do_undo();
         }
     }
@@ -1719,10 +1777,18 @@ impl App {
                 ui.add_space(12.0);
                 // Whatever room is left goes to the summary, cut short on small windows.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let chip = theme::chip(self.dark).filter(|_| self.diagram().is_some());
                     let mut line = match self.diagram() {
+                        Some(d) if chip.is_some() => format!("{} shapes · {} connectors", d.nodes.len(), d.edges.len()),
                         Some(d) => format!("{} · {} shapes · {} connectors", kind_sentence(&d.kind), d.nodes.len(), d.edges.len()),
                         None => "No diagram open".to_string(),
                     };
+                    // In the colourful themes the diagram type stands in a small pill.
+                    if let (Some((fill, words)), Some(d)) = (chip, self.diagram()) {
+                        let kind = kind_sentence(&d.kind);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        pill(ui, RichText::new(kind).size(12.0).color(words), fill, 10);
+                    }
                     // While a shape or connector is being placed, say how to finish.
                     match &self.tool {
                         Tool::Select => {}
@@ -1747,12 +1813,12 @@ impl App {
         match state {
             State::Checking | State::UpToDate => {}
             State::Available(r) if r.installable() => {
-                if link(ui, format!("Update to {}", r.version), ACCENT, "Download and install the new version") {
+                if link(ui, format!("Update to {}", r.version), accent(), "Download and install the new version") {
                     updater.install();
                 }
             }
             State::Available(r) => {
-                if link(ui, format!("Version {} is out", r.version), ACCENT, "Open the release page (update with your package manager)") {
+                if link(ui, format!("Version {} is out", r.version), accent(), "Open the release page (update with your package manager)") {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(&r.page));
                 }
             }
@@ -1762,7 +1828,7 @@ impl App {
                 ui.label(RichText::new(format!("Downloading {} ", r.version)).size(12.5).color(muted(self.dark)));
             }
             State::Installed(r) => {
-                if link(ui, format!("Restart to use {}", r.version), ACCENT, "Close VisualCraft and start the new version") {
+                if link(ui, format!("Restart to use {}", r.version), accent(), "Close VisualCraft and start the new version") {
                     self.restart = true;
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -1783,7 +1849,8 @@ impl App {
             ui.add_space(8.0);
             section(ui, "Diagrams");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, Icon::Plus, true, "New diagram (Ctrl+N)").clicked() {
+                let tint = (theme::get() != Theme::Classic).then(|| accent_ink(self.dark));
+                if icon_button(ui, Icon::Plus, true, "New diagram (Ctrl+N)", tint).clicked() {
                     self.open_new_diagram();
                 }
             });
@@ -1793,7 +1860,8 @@ impl App {
         let mut action: Option<(&str, usize)> = None;
         egui::ScrollArea::vertical().id_salt("diagrams").max_height(ui.available_height() * 0.3).show(ui, |ui| {
             for (i, d) in self.project.diagrams.iter().enumerate() {
-                let r = list_row(ui, i == self.current, &d.kind, &d.name).on_hover_text(&d.kind);
+                let family = family_colour(self.cat.diagram(&d.kind).map_or("", |k| k.family.as_str()));
+                let r = list_row(ui, i == self.current, &d.kind, &d.name, family).on_hover_text(&d.kind);
                 if r.clicked() {
                     select = Some(i);
                 }
@@ -1934,17 +2002,33 @@ impl App {
                     let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
                     let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE_H), Sense::click());
                     let v = ui.visuals();
+                    let look = theme::get();
                     let bg = if active {
                         row_fill(dark)
                     } else if resp.hovered() {
                         v.widgets.hovered.weak_bg_fill
+                    } else if look == Theme::Soft {
+                        // Each shape on its own soft card.
+                        theme::mix(panel_fill(dark), accent(), if dark { 0.07 } else { 0.04 })
                     } else {
                         panel_fill(dark)
                     };
-                    ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(6), bg);
+                    ui.painter().rect_filled(rect.shrink(if look == Theme::Soft { 2.5 } else { 1.0 }), CornerRadius::same(theme::radius()), bg);
                     let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(28.0, 20.0));
-                    let line = if active { ACCENT } else { icon_ink(dark) };
-                    paint_icon(ui.painter(), &spec, icon, &Palette::light(), Some((line, bg)));
+                    // The little pictures take the theme's colours: a line, and a tint inside.
+                    let hue = match look {
+                        Theme::Brand => Some(theme::trio(if spec.is_edge() { 2 } else { 1 }, dark)),
+                        Theme::Soft | Theme::Vivid => Some(accent()),
+                        Theme::Classic | Theme::Calm => None,
+                    };
+                    let (line, inside) = match hue {
+                        _ if active => (accent_ink(dark), bg),
+                        Some(h) if look == Theme::Soft => (icon_ink(dark), theme::mix(bg, h, if dark { 0.3 } else { 0.2 })),
+                        Some(h) => (h, theme::mix(bg, h, if dark { 0.2 } else { 0.12 })),
+                        None => (icon_ink(dark), bg),
+                    };
+                    let line = if active && look == Theme::Classic { accent() } else { line };
+                    paint_icon(ui.painter(), &spec, icon, &Palette::light(), Some((line, inside)));
                     let font = FontId::proportional(11.0);
                     let colour = if active { v.strong_text_color() } else { v.text_color() };
                     // Narrower than the tile, to leave room for the "…" of a name cut short.
@@ -2176,6 +2260,7 @@ impl App {
         self.follow_link(diagram);
         let Some(r) = shape.and_then(|id| self.diagram().filter(|d| d.id == diagram).and_then(|d| d.node(id))).map(|n| n.rect()) else { return };
         self.sel = vec![shape.unwrap()];
+        self.pulse = shape.map(|id| (id, None));
         let zoom = self.views.get(&diagram).map_or(1.0, |v| v.1);
         let avail = self.canvas_rect.size();
         self.set_view_state(avail / 2.0 - r.center().to_vec2() * zoom, zoom);
@@ -2254,7 +2339,7 @@ impl App {
             let badge = Rect::from_min_size(r.right_bottom() - vec2(size + 3.0, size + 3.0), vec2(size, size));
             let resp = ui.interact(badge, egui::Id::unique(("link-badge", n.id)), Sense::click()).on_hover_text(format!("Open “{}” (Ctrl+click the shape)", names[&target.0])).on_hover_cursor(egui::CursorIcon::PointingHand);
             over |= resp.hovered();
-            let fill = if resp.hovered() { ACCENT } else { ACCENT.gamma_multiply(0.85) };
+            let fill = if resp.hovered() { accent() } else { accent().gamma_multiply(0.85) };
             painter.rect_filled(badge, 3.0, fill);
             // A tiny diagram: two boxes joined by a line.
             let s = badge.width() / 16.0;
@@ -2624,6 +2709,7 @@ impl App {
             self.canvas_input(ui, &resp);
         }
         if !self.hide_selection {
+            self.paint_pulse(ui, &painter);
             self.paint_overlay(ui, &painter, &resp);
             crate::guides::paint(&painter, &self.view(), &self.guides);
             if let Some(d) = self.diagram() {
@@ -2679,6 +2765,38 @@ impl App {
         }
     }
 
+    /// A brief highlight on the shape a search result or a link led to: two rings in the accent
+    /// that grow out of its outline and fade, so the eye lands on it. Skipped when animations
+    /// are turned off (egui's animation time of zero, which a reduced-motion setting would set).
+    fn paint_pulse(&mut self, ui: &egui::Ui, painter: &egui::Painter) {
+        const SECS: f32 = 0.6;
+        let Some((id, started)) = self.pulse else { return };
+        let now = ui.input(|i| i.time);
+        let start = started.unwrap_or(now);
+        let t = (now - start) as f32 / SECS;
+        let rect = self.diagram().and_then(|d| d.node(id)).map(|n| self.view().rect_to_screen(n.rect()));
+        let (Some(rect), true) = (rect, t < 1.0 && ui.style().animation_time > 0.0) else {
+            self.pulse = None;
+            return;
+        };
+        self.pulse = Some((id, Some(start)));
+        for delay in [0.0, 0.25] {
+            let u = ((t - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+            // Ease out: fast at first, settling.
+            let grown = 1.0 - (1.0 - u).powi(3);
+            let stroke = Stroke::new(2.5 * (1.0 - u) + 0.5, accent().gamma_multiply((1.0 - u) * 0.9));
+            painter.rect_stroke(rect.expand(3.0 + 18.0 * grown), CornerRadius::same(4), stroke, StrokeKind::Outside);
+        }
+        ui.ctx().request_repaint();
+    }
+
+    /// Select the shape with this name in the open diagram (for screenshots: `--select NAME`).
+    pub fn select_named(&mut self, name: &str) -> bool {
+        let found = self.diagram().and_then(|d| d.nodes.iter().find(|n| n.name == name)).map(|n| n.id);
+        self.sel = found.into_iter().collect();
+        found.is_some()
+    }
+
     /// The minimap's clicks and drags; true while the pointer is on it.
     fn minimap_input(&mut self, ui: &egui::Ui) -> bool {
         let bounds = self.diagram().and_then(|d| d.bounds()).filter(|_| self.show_minimap && !self.hide_selection && matches!(self.drag, Drag::None));
@@ -2711,7 +2829,7 @@ impl App {
         while step < 12.0 {
             step *= 2.0;
         }
-        let col = if self.dark { Color32::from_rgb(52, 58, 70) } else { Color32::from_rgb(203, 208, 216) };
+        let col = theme::grid_dot(self.dark);
         let o = view.origin + view.pan;
         let x0 = rect.left() + (o.x - rect.left()).rem_euclid(step);
         let y0 = rect.top() + (o.y - rect.top()).rem_euclid(step);
@@ -3008,7 +3126,7 @@ impl App {
     fn paint_overlay(&self, ui: &egui::Ui, painter: &egui::Painter, resp: &egui::Response) {
         let view = self.view();
         let Some(d) = self.diagram() else { return };
-        let sel_stroke = Stroke::new(1.6, ACCENT);
+        let sel_stroke = Stroke::new(1.6, accent());
         for id in &self.sel {
             if let Some(n) = d.node(*id) {
                 let r = view.rect_to_screen(n.rect());
@@ -3018,7 +3136,7 @@ impl App {
                         square_handle(painter, view.to_screen(h), self.dark);
                     }
                     let c = view.to_screen(connector_handle(n.rect()));
-                    painter.circle_filled(c, 6.0, ACCENT);
+                    painter.circle_filled(c, 6.0, accent());
                     painter.circle_stroke(c, 6.0, Stroke::new(2.0, canvas_fill(self.dark)));
                 }
             } else if let Some(e) = d.edge(*id) {
@@ -3031,14 +3149,14 @@ impl App {
                     match it {
                         render::Item::Poly { fill, stroke, .. } => {
                             if *fill == Some(pal.ink) {
-                                *fill = Some(ACCENT);
+                                *fill = Some(accent());
                             }
                             if let Some(s) = stroke {
                                 s.0 += 0.5;
-                                s.1 = ACCENT;
+                                s.1 = accent();
                             }
                         }
-                        render::Item::Text { color, .. } => *color = ACCENT,
+                        render::Item::Text { color, .. } => *color = accent(),
                     }
                 }
                 render::paint(painter, &items, &view);
@@ -3055,8 +3173,8 @@ impl App {
                     if e.label_offsets[l.slot] != [0.0, 0.0] {
                         let home = view.to_screen(l.home);
                         let to = r.expand(2.0).clamp(home);
-                        painter.extend(egui::Shape::dashed_line(&[home, to], Stroke::new(1.2, ACCENT), 5.0, 3.0));
-                        painter.circle_filled(home, 3.0, ACCENT);
+                        painter.extend(egui::Shape::dashed_line(&[home, to], Stroke::new(1.2, accent()), 5.0, 3.0));
+                        painter.circle_filled(home, 3.0, accent());
                     }
                 }
             }
@@ -3066,26 +3184,26 @@ impl App {
             Drag::Marquee { start } => {
                 if let Some(p) = pointer {
                     let r = Rect::from_two_pos(view.to_screen(*start), p);
-                    painter.rect_filled(r, CornerRadius::ZERO, ACCENT.gamma_multiply(0.1));
-                    painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                    painter.rect_filled(r, CornerRadius::ZERO, accent().gamma_multiply(0.1));
+                    painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, accent()), StrokeKind::Middle);
                 }
             }
             Drag::End { edge, end } => {
                 let fixed = d.edge(*edge).and_then(|e| render::edge_path(d, e, &self.cat)).map(|p| if *end == 0 { p[p.len() - 1] } else { p[0] });
                 if let (Some(p), Some(a)) = (pointer, fixed) {
-                    painter.extend(egui::Shape::dashed_line(&[view.to_screen(a), p], Stroke::new(2.0, ACCENT), 6.0, 4.0));
-                    painter.circle_filled(p, 5.0, ACCENT);
+                    painter.extend(egui::Shape::dashed_line(&[view.to_screen(a), p], Stroke::new(2.0, accent()), 6.0, 4.0));
+                    painter.circle_filled(p, 5.0, accent());
                     if let Some(tn) = self.drop_target(view.to_diagram(p)).and_then(|t| d.node(t)) {
-                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(2), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(2), Stroke::new(2.0, accent()), StrokeKind::Outside);
                     }
                 }
             }
             Drag::Connect { from, .. } => {
                 if let (Some(p), Some(n)) = (pointer, d.node(*from)) {
                     let a = view.to_screen(n.rect().center());
-                    painter.extend(egui::Shape::dashed_line(&[a, p], Stroke::new(2.0, ACCENT), 6.0, 4.0));
+                    painter.extend(egui::Shape::dashed_line(&[a, p], Stroke::new(2.0, accent()), 6.0, 4.0));
                     if let Some(tn) = self.drop_target(view.to_diagram(p)).and_then(|t| d.node(t)) {
-                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(2), Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+                        painter.rect_stroke(view.rect_to_screen(tn.rect()).expand(4.0), CornerRadius::same(2), Stroke::new(2.0, accent()), StrokeKind::Outside);
                     }
                 }
             }
@@ -3094,8 +3212,8 @@ impl App {
         if let (Tool::Place(elem), Some(p), true) = (&self.tool, pointer, resp.hovered()) {
             let spec = self.cat.spec(elem);
             let r = Rect::from_center_size(p, spec.size * view.zoom);
-            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.5, ACCENT.gamma_multiply(0.7)), StrokeKind::Middle);
-            painter.text(r.center(), Align2::CENTER_CENTER, &spec.label, FontId::proportional(12.0), ACCENT);
+            painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.5, accent().gamma_multiply(0.7)), StrokeKind::Middle);
+            painter.text(r.center(), Align2::CENTER_CENTER, &spec.label, FontId::proportional(12.0), accent());
         }
     }
 
@@ -3239,7 +3357,7 @@ impl App {
                         let selected = picked.as_deref() == Some(d.name.as_str());
                         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
                         let v = ui.visuals();
-                        let bg = if selected { ACCENT.gamma_multiply(0.14) } else if r.hovered() { v.widgets.hovered.weak_bg_fill } else { Color32::TRANSPARENT };
+                        let bg = if selected { accent().gamma_multiply(0.14) } else if r.hovered() { v.widgets.hovered.weak_bg_fill } else { Color32::TRANSPARENT };
                         ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
                         // Preview: the diagram type's first shape, on a soft tile.
                         let tile = Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(48.0, 40.0));
@@ -3276,7 +3394,7 @@ impl App {
                     let hint = picked.clone().unwrap_or_else(|| "Diagram name".into());
                     ui.add(egui::TextEdit::singleline(&mut nd.name).hint_text(hint).desired_width(300.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ok = ui.add_enabled(picked.is_some(), primary_button(ui, "Create"));
+                        let ok = primary(ui, "Create", picked.is_some());
                         if ok.clicked() {
                             create = picked.clone();
                         }
@@ -3356,7 +3474,7 @@ impl App {
             field_label(ui, if opts.page == pdf::PageSize::Fit { "Each page is as big as its diagram." } else { "Each diagram is fitted to the page, turned to suit its shape." });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.add(primary_button(ui, "Export…")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                if primary(ui, "Export…", true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     export = true;
                 }
                 if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -3400,7 +3518,7 @@ impl App {
             ui.add_space(8.0);
             check(ui, &mut self.big_paste_quiet, "Don't show again");
             ui.add_space(4.0);
-            done = ui.add(primary_button(ui, "OK")).clicked();
+            done = primary(ui, "OK", true).clicked();
         });
         if done {
             self.big_paste = None;
@@ -3416,7 +3534,7 @@ impl App {
             ui.label(format!("“{}” has changes that aren't saved yet.", self.project.name));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add(primary_button(ui, "Save")).clicked() {
+                if primary(ui, "Save", true).clicked() {
                     choice = Some(0);
                 }
                 if ui.button("Don't save").clicked() {
@@ -3446,76 +3564,48 @@ impl App {
 // Free helpers
 // ---------------------------------------------------------------------------
 
-/// Panels: white, or a dark neutral.
-fn panel_fill(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(22, 25, 31)
-    } else {
-        Color32::WHITE
-    }
-}
-
-/// The canvas behind the diagram: a very light grey.
-fn canvas_fill(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(15, 17, 21)
-    } else {
-        Color32::from_rgb(246, 247, 249)
-    }
-}
-
-/// The hairline between panels and around fields and outlined buttons.
-fn hairline(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(45, 50, 60)
-    } else {
-        Color32::from_rgb(229, 231, 235)
-    }
-}
-
-/// The darkest text, and the fill of the Save button.
-fn ink(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(236, 238, 242)
-    } else {
-        Color32::from_rgb(17, 24, 39)
-    }
-}
-
-/// Secondary text: headers, labels above fields, the status line.
-fn muted(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(139, 147, 161)
-    } else {
-        Color32::from_rgb(107, 114, 128)
-    }
-}
-
-/// The strokes of the small pictures in the sidebar.
-fn icon_ink(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(186, 192, 204)
-    } else {
-        Color32::from_rgb(55, 65, 81)
-    }
-}
-
-/// The soft fill behind the open diagram's row and other chosen things.
-fn row_fill(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(29, 48, 48)
-    } else {
-        Color32::from_rgb(228, 238, 236)
-    }
-}
-
 /// The padding inside text fields.
 const FIELD_MARGIN: Vec2 = vec2(8.0, 6.0);
 
 /// A section heading: small grey capitals, spaced out.
 fn section(ui: &mut egui::Ui, text: &str) {
-    let grey = muted(ui.visuals().dark_mode);
-    ui.label(RichText::new(text.to_uppercase()).size(11.0).extra_letter_spacing(0.9).color(grey));
+    let dark = ui.visuals().dark_mode;
+    let grey = muted(dark);
+    let words = |colour: Color32| RichText::new(text.to_uppercase()).size(11.0).extra_letter_spacing(0.9).color(colour);
+    // The sidebar's three headings take the icon's three shapes or colours, in order.
+    let place = match text {
+        "Shapes" | "Canvas" | "Page size" => 1,
+        "Connectors" | "Files" | "Linked diagrams" => 2,
+        _ => 0,
+    };
+    match theme::get() {
+        Theme::Classic | Theme::Calm => {
+            ui.label(words(grey));
+        }
+        Theme::Soft => {
+            ui.label(words(theme::mix(grey, accent(), 0.65)));
+        }
+        Theme::Brand => {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (dot, _) = ui.allocate_exact_size(vec2(11.0, 14.0), Sense::hover());
+                theme::paint_bullet(ui.painter(), dot.center(), place);
+                ui.label(words(theme::mix(grey, ink(dark), 0.35)));
+            });
+        }
+        Theme::Vivid => {
+            pill(ui, words(Color32::WHITE), theme::heading_colour(place), 5);
+        }
+    }
+}
+
+/// Words in a small filled pill of a fixed height, whatever the row around it.
+fn pill(ui: &mut egui::Ui, text: RichText, fill: Color32, round: u8) {
+    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 19.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(round), fill);
+    let at = rect.center() - galley.size() / 2.0;
+    ui.painter().galley(at, galley, Color32::WHITE);
 }
 
 /// The top of the properties: what is selected, and how many.
@@ -3524,8 +3614,8 @@ fn props_header(ui: &mut egui::Ui, what: &str, count: usize) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(RichText::new(format!("{count} selected")).size(12.0).weak());
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let grey = muted(ui.visuals().dark_mode);
-                ui.add(egui::Label::new(RichText::new(what.to_uppercase()).size(11.0).extra_letter_spacing(0.9).color(grey)).truncate());
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                section(ui, what);
             });
         });
     });
@@ -3552,10 +3642,21 @@ fn read_only(ui: &mut egui::Ui, text: &str) {
     });
 }
 
-/// The main action's button: near-black with white words (the other way round in dark mode).
-fn primary_button<'a>(ui: &egui::Ui, text: &'a str) -> egui::Button<'a> {
+/// The main action's button, in the theme's strongest colour (classic: near-black with white
+/// words, the other way round in dark mode). A theme with a gradient paints it under the words.
+fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     let dark = ui.visuals().dark_mode;
-    egui::Button::new(RichText::new(text).size(14.0).color(panel_fill(dark))).fill(ink(dark)).stroke(Stroke::NONE)
+    let (fill, words) = theme::primary(dark);
+    let Some((from, to)) = theme::primary_gradient() else {
+        return ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.0).color(words)).fill(fill).stroke(Stroke::NONE));
+    };
+    let under = ui.painter().add(egui::Shape::Noop);
+    let resp = ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.0).color(words)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE));
+    let fade = if enabled { 1.0 } else { 0.45 };
+    let lift = if resp.hovered() { 0.12 } else { 0.0 };
+    let tone = |c: Color32| theme::mix(c, Color32::WHITE, lift).gamma_multiply(fade);
+    ui.painter().set(under, theme::gradient_pill(ui.ctx().pixels_per_point(), resp.rect, theme::radius() as f32, tone(from), tone(to)));
+    resp
 }
 
 /// Words in a heavier weight. The font has one weight, so they are drawn twice, slightly apart.
@@ -3587,9 +3688,11 @@ fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     let b = Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(16.0, 16.0));
     let p = ui.painter();
     if *on {
-        p.rect_filled(b, CornerRadius::same(4), if dark { ACCENT } else { ink(false) });
+        let classic = theme::get() == Theme::Classic;
+        p.rect_filled(b, CornerRadius::same(4), if dark || !classic { accent() } else { ink(false) });
         let tick = vec![b.left_top() + vec2(4.0, 8.3), b.left_top() + vec2(6.9, 11.2), b.left_top() + vec2(12.0, 5.2)];
-        p.add(egui::Shape::line(tick, Stroke::new(1.7, Color32::WHITE)));
+        // The bright accents of the dark themes want a dark tick.
+        p.add(egui::Shape::line(tick, Stroke::new(1.7, if dark && !classic { Color32::from_rgb(10, 16, 28) } else { Color32::WHITE })));
     } else {
         let line = if resp.hovered() { muted(dark) } else { ui.visuals().widgets.hovered.bg_stroke.color };
         p.rect(b, CornerRadius::same(4), ui.visuals().text_edit_bg_color(), Stroke::new(1.0, line), StrokeKind::Inside);
@@ -3608,7 +3711,7 @@ fn chevron(ui: &egui::Ui, rect: Rect, visuals: &egui::style::WidgetVisuals, _ope
 /// A small square handle on a selected shape or at a selected connector's ends.
 fn square_handle(painter: &egui::Painter, at: Pos2, dark: bool) {
     let r = Rect::from_center_size(at, vec2(7.0, 7.0));
-    painter.rect(r, CornerRadius::ZERO, canvas_fill(dark), Stroke::new(1.5, ACCENT), StrokeKind::Middle);
+    painter.rect(r, CornerRadius::ZERO, canvas_fill(dark), Stroke::new(1.5, accent()), StrokeKind::Middle);
 }
 
 #[derive(Clone, Copy)]
@@ -3620,15 +3723,21 @@ enum Icon {
     Search,
 }
 
-/// A button that is only a small line drawing, with a soft tile behind it on hover.
-fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> egui::Response {
+/// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
+/// draws it in a given colour (on a coloured bar, say) rather than the usual icon grey.
+fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Option<Color32>) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
     if enabled && resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill);
     }
-    let colour = if enabled { icon_ink(dark) } else { muted(dark).gamma_multiply(0.5) };
+    let colour = match (tint, enabled) {
+        (Some(t), true) => t,
+        (Some(t), false) => t.gamma_multiply(0.45),
+        (None, true) => icon_ink(dark),
+        (None, false) => muted(dark).gamma_multiply(0.5),
+    };
     let w = Stroke::new(1.5, colour);
     let c = rect.center();
     match icon {
@@ -3648,7 +3757,9 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> egui:
         Icon::Sliders => {
             for (y, knob) in [(-3.5, 3.0), (3.5, -3.0)] {
                 p.line_segment([c + vec2(-6.5, y), c + vec2(6.5, y)], w);
-                p.circle(c + vec2(knob, y), 2.0, panel_fill(dark), w);
+                // The knobs are filled, so the line doesn't show through them.
+                let under = if tint.is_some() { theme::bar_fill(dark).last().copied().unwrap_or(panel_fill(dark)) } else { panel_fill(dark) };
+                p.circle(c + vec2(knob, y), 2.0, under, w);
             }
         }
         Icon::Plus => {
@@ -3673,9 +3784,9 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     let (panel, line, text) = (panel_fill(dark), hairline(dark), ink(dark));
     // Chosen things get a soft teal fill and teal words; a focused field a teal outline.
     visuals.selection.bg_fill = row_fill(dark);
-    visuals.selection.stroke = Stroke::new(1.0, if dark { Color32::from_rgb(94, 200, 188) } else { ACCENT });
-    visuals.hyperlink_color = ACCENT;
-    let r = CornerRadius::same(6);
+    visuals.selection.stroke = Stroke::new(1.0, accent_ink(dark));
+    visuals.hyperlink_color = if theme::get() == Theme::Classic { accent() } else { accent_ink(dark) };
+    let r = CornerRadius::same(theme::radius());
     visuals.widgets.noninteractive.corner_radius = r;
     visuals.widgets.inactive.corner_radius = r;
     visuals.widgets.hovered.corner_radius = r;
@@ -3684,11 +3795,15 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.window_corner_radius = CornerRadius::same(10);
     visuals.menu_corner_radius = CornerRadius::same(8);
     // Buttons and fields are outlined: the panel's fill with a hairline border, a light grey on hover.
-    let (hover, field, edge) = if dark {
+    let (mut hover, field, edge) = if dark {
         (Color32::from_rgb(34, 38, 47), Color32::from_rgb(15, 17, 21), Color32::from_rgb(70, 77, 91))
     } else {
         (Color32::from_rgb(243, 244, 246), Color32::WHITE, Color32::from_rgb(209, 213, 219))
     };
+    if theme::get() != Theme::Classic {
+        // Hovering leans a little towards the accent.
+        hover = theme::mix(hover, accent(), if dark { 0.10 } else { 0.07 });
+    }
     visuals.panel_fill = panel;
     visuals.window_fill = panel;
     visuals.window_stroke = Stroke::new(1.0, line);
@@ -3718,19 +3833,6 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         s.spacing.button_padding = vec2(10.0, 5.0);
         s.spacing.interact_size.y = 28.0;
     });
-}
-
-fn family_colour(f: &str) -> Color32 {
-    match f {
-        "UML" => Color32::from_rgb(99, 102, 241),
-        "SysML" => Color32::from_rgb(14, 165, 233),
-        "Business" => Color32::from_rgb(16, 185, 129),
-        "Data" => Color32::from_rgb(245, 158, 11),
-        "Software Architecture" => Color32::from_rgb(236, 72, 153),
-        "Enterprise Architecture" => Color32::from_rgb(139, 92, 246),
-        "Wireframes & UI" => Color32::from_rgb(100, 116, 139),
-        _ => Color32::from_rgb(239, 68, 68),
-    }
 }
 
 /// The app's mark: a teal rounded square, a blue circle and an amber diamond that overlap, each
@@ -3876,20 +3978,59 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str, col: Color32) {
 
 /// A full-width, left-aligned list entry: a small grey picture of its diagram type and its name.
 /// The open diagram's row has a soft fill.
-fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str) -> egui::Response {
+fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str, family: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let dark = ui.visuals().dark_mode;
+    let look = theme::get();
+    let round = CornerRadius::same(theme::radius());
     let p = ui.painter();
-    if selected {
-        p.rect_filled(rect, CornerRadius::same(6), row_fill(dark));
+    let solid = look == Theme::Vivid && selected;
+    if solid {
+        p.rect_filled(rect, round, theme::strong());
+    } else if selected {
+        p.rect_filled(rect, round, row_fill(dark));
     } else if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill);
+        p.rect_filled(rect, round, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    if selected && matches!(look, Theme::Brand | Theme::Calm) {
+        // A short bar in the accent at the row's left edge.
+        let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 7.0), pos2(rect.left() + 3.0, rect.bottom() - 7.0));
+        p.rect_filled(bar, CornerRadius::same(2), accent());
     }
     let glyph = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(18.0, 18.0));
-    paint_kind_glyph(p, glyph, kind, if selected { icon_ink(dark) } else { muted(dark) });
-    let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+    let tile = Rect::from_center_size(glyph.center() + vec2(2.0, 0.0), vec2(24.0, 24.0));
+    let mut x = glyph.right() + 8.0;
+    match look {
+        Theme::Classic => paint_kind_glyph(p, glyph, kind, if selected { icon_ink(dark) } else { muted(dark) }),
+        Theme::Calm => paint_kind_glyph(p, glyph.translate(vec2(2.0, 0.0)), kind, if selected { accent_ink(dark) } else { muted(dark) }),
+        Theme::Brand => {
+            // Each diagram type keeps one of the icon's three colours.
+            let colour = theme::trio(kind.bytes().map(usize::from).sum::<usize>(), dark);
+            p.rect_filled(tile, CornerRadius::same(7), theme::mix(if selected { row_fill(dark) } else { panel_fill(dark) }, colour, if dark { 0.24 } else { 0.15 }));
+            paint_kind_glyph(p, tile.shrink(4.0), kind, colour);
+            x = tile.right() + 9.0;
+        }
+        Theme::Soft => {
+            let line = if dark { theme::mix(family, Color32::WHITE, 0.45) } else { theme::mix(family, Color32::BLACK, 0.22) };
+            p.circle_filled(tile.center(), 12.5, theme::mix(panel_fill(dark), family, if dark { 0.3 } else { 0.2 }));
+            paint_kind_glyph(p, tile.shrink(5.0), kind, line);
+            x = tile.right() + 9.0;
+        }
+        Theme::Vivid => {
+            let (under, line) = if solid { (Color32::WHITE, family) } else { (family, Color32::WHITE) };
+            p.rect_filled(tile, CornerRadius::same(6), under);
+            paint_kind_glyph(p, tile.shrink(4.0), kind, line);
+            x = tile.right() + 9.0;
+        }
+    }
+    let color = if solid {
+        Color32::WHITE
+    } else if selected {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
     let font = FontId::proportional(14.0);
-    let x = glyph.right() + 8.0;
     let galley = p.layout(text.to_string(), font.clone(), color, rect.right() - x - 8.0);
     let row = galley.rows.first().map(|r| r.text()).unwrap_or_default();
     let shown = if galley.rows.len() > 1 { format!("{}…", row.trim_end()) } else { text.to_string() };
@@ -4378,8 +4519,8 @@ fn marked(text: &str, q: &FindQuery, size: f32, colour: Color32, dark: bool, max
     let plain = egui::TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
     match match_range(text, q) {
         Some(r) => {
-            let teal = if dark { Color32::from_rgb(94, 200, 188) } else { ACCENT };
-            let lit = egui::TextFormat { color: teal, background: ACCENT.gamma_multiply(if dark { 0.34 } else { 0.13 }), ..plain.clone() };
+            let teal = accent_ink(dark);
+            let lit = egui::TextFormat { color: teal, background: accent().gamma_multiply(if dark { 0.34 } else { 0.13 }), ..plain.clone() };
             job.append(&text[..r.start], 0.0, plain.clone());
             job.append(&text[r.clone()], 0.0, lit);
             job.append(&text[r.end..], 0.0, plain);
@@ -4548,10 +4689,10 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         // Search options as small toggles, teal while on.
                         let chip = |ui: &mut egui::Ui, on: &mut bool, text: &str, tip: &str| {
-                            let colour = if *on { ACCENT } else { muted(dark) };
+                            let colour = if *on { accent() } else { muted(dark) };
                             let b = egui::Button::new(RichText::new(text).size(12.0).color(colour))
-                                .fill(if *on { ACCENT.gamma_multiply(if dark { 0.3 } else { 0.12 }) } else { Color32::TRANSPARENT })
-                                .stroke(Stroke::new(1.0, if *on { ACCENT.gamma_multiply(0.5) } else { hairline(dark) }))
+                                .fill(if *on { accent().gamma_multiply(if dark { 0.3 } else { 0.12 }) } else { Color32::TRANSPARENT })
+                                .stroke(Stroke::new(1.0, if *on { accent().gamma_multiply(0.5) } else { hairline(dark) }))
                                 .corner_radius(6)
                                 .min_size(vec2(0.0, 24.0));
                             if ui.add(b).on_hover_text(tip).clicked() {

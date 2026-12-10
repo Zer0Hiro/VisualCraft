@@ -9,7 +9,6 @@ use eframe::egui::{self, vec2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke,
 use std::collections::HashMap;
 
 /// The same teal as the selection.
-const ACCENT: Color32 = Color32::from_rgb(15, 118, 110);
 /// The most room the miniature takes, in screen points.
 const MAX_SIZE: Vec2 = vec2(208.0, 140.0);
 /// A long thin diagram still gets a panel at least this big.
@@ -175,7 +174,7 @@ impl Minimap {
         // The part on screen: a teal frame, lightly tinted, kept inside the panel.
         let frame = map.rect_to_map(visible(canvas, view)).intersect(panel.shrink(2.5));
         if frame.is_positive() {
-            painter.rect(frame, 2.5, ACCENT.gamma_multiply(if dark { 0.22 } else { 0.10 }), Stroke::new(1.5, if dark { Color32::from_rgb(45, 170, 158) } else { ACCENT }), StrokeKind::Inside);
+            painter.rect(frame, 2.5, crate::theme::accent().gamma_multiply(if dark { 0.22 } else { 0.10 }), Stroke::new(1.5, crate::theme::accent_ink(dark)), StrokeKind::Inside);
         }
     }
 }

@@ -63,12 +63,15 @@ The app can update itself from the releases page.
 
 ## ⌨️ Keyboard shortcuts
 
+See them all in **View > Keyboard shortcuts** (`Ctrl /`), where any of them can be changed to other keys.
+
 | File and view | | Editing | |
 | --- | --- | --- | --- |
 | New diagram | `Ctrl N` | Undo / Redo | `Ctrl Z` / `Ctrl Y` |
 | Open / Save | `Ctrl O` / `Ctrl S` | Copy / Cut / Paste | `Ctrl C` / `Ctrl X` / `Ctrl V` |
 | Find | `Ctrl F` | Duplicate | `Ctrl D` |
 | Live text editor | `Ctrl T` | Select all | `Ctrl A` |
+| All shortcuts | `Ctrl /` | | |
 | Sidebar / Properties | `Ctrl B` / `Ctrl Alt B` | Rename | `F2` |
 | Zoom in / out | `Ctrl +` / `Ctrl -` | Delete | `Delete` |
 | 100 % / Fit | `Ctrl 0` / `Ctrl 1` | Nudge | Arrow keys |

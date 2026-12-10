@@ -160,7 +160,7 @@ impl App {
             bold_label(ui, "Text editor", 14.0, ink(dark));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
-                close = glyph_button(ui, Glyph::Close, "Close (Ctrl+T)").clicked();
+                close = glyph_button(ui, Glyph::Close, "Close the text editor").clicked();
                 ui.add_space(2.0);
                 copy = glyph_button(ui, Glyph::Copy, "Copy the text").clicked();
                 ui.add_space(8.0);

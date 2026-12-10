@@ -6,6 +6,7 @@ mod app;
 mod catalog;
 mod guides;
 mod interop;
+mod keys;
 mod layout;
 mod minimap;
 mod model;
@@ -39,6 +40,7 @@ fn main() -> eframe::Result<()> {
     let mut diagram: Option<String> = None;
     let mut dark = false;
     let mut find: Option<String> = None;
+    let mut shortcuts = false;
     let mut pdf_out: Option<PathBuf> = None;
     let mut all_diagrams = false;
     let mut page = pdf::PageSize::Fit;
@@ -52,6 +54,7 @@ fn main() -> eframe::Result<()> {
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
             "--find" => find = args.next(),
+            "--shortcuts" => shortcuts = true,
             "--pdf" => pdf_out = args.next().map(PathBuf::from),
             "--all-diagrams" => all_diagrams = true,
             "--page" => match args.next().as_deref().map(str::to_ascii_lowercase).as_deref() {
@@ -63,7 +66,7 @@ fn main() -> eframe::Result<()> {
             "--text-pane" => text_pane = args.next(),
             "--select" => select = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--shortcuts] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -121,6 +124,9 @@ fn main() -> eframe::Result<()> {
         app.start_zoom = zoom;
         if let Some(text) = &find {
             app.open_find(text);
+        }
+        if shortcuts {
+            app.open_shortcuts();
         }
         if let Some(lang) = &text_pane {
             app.open_text_pane(lang);

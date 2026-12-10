@@ -4,6 +4,7 @@
 use crate::catalog::{Catalog, ElementSpec, Kind, Shape};
 use crate::model::{self, Diagram, Edge, Node, Project, FILE_EXTENSION};
 use crate::interop;
+use crate::keys::{self, Action, Keymap};
 use crate::layout;
 use crate::pdf;
 use crate::render::{self, Palette, View};
@@ -222,6 +223,11 @@ pub struct App {
     new_detail: String,
     /// The Settings window is open.
     settings_open: bool,
+    /// The keyboard shortcuts window, and the command waiting there for new keys.
+    shortcuts_open: bool,
+    capturing: Option<Action>,
+    /// The person's shortcuts on top of the defaults.
+    keys: Keymap,
     /// The settings as last saved, to notice changes.
     prefs: Prefs,
     /// Follow the system's light or dark theme.
@@ -312,6 +318,9 @@ impl App {
             pinch: None,
             new_detail: String::new(),
             settings_open: false,
+            shortcuts_open: false,
+            capturing: None,
+            keys: Keymap::default(),
             prefs: Prefs::default(),
             system_theme: false,
             ui_scale: 1.0,
@@ -374,6 +383,7 @@ impl App {
             text_pane: self.text.open,
             text_pane_width: self.text.width,
             text_lang: self.text.lang,
+            shortcuts: self.keys,
         }
     }
 
@@ -384,6 +394,7 @@ impl App {
         (self.align_guides, self.show_minimap, self.reduce_motion) = (p.align_guides, p.minimap, p.reduce_motion);
         (self.text.open, self.text.lang) = (p.text_pane, p.text_lang);
         self.text.set_width(p.text_pane_width);
+        self.keys = p.shortcuts;
         // A size or grid from a newer or edited file falls back to a sensible one.
         if !(0.5..=3.0).contains(&self.ui_scale) {
             self.ui_scale = 1.0;
@@ -445,8 +456,8 @@ impl App {
                     }
                 });
             });
-            toggle_shown(ui, &mut self.hide_left, "Show the sidebar", "Ctrl B");
-            toggle_shown(ui, &mut self.hide_right, "Show the properties panel", "Ctrl Alt B");
+            toggle_shown(ui, &mut self.hide_left, "Show the sidebar", &self.keys.text(Action::Sidebar));
+            toggle_shown(ui, &mut self.hide_right, "Show the properties panel", &self.keys.text(Action::Properties));
             check(ui, &mut self.show_props, "Always show the properties panel");
             ui.add_space(8.0);
             section(ui, "Files");
@@ -469,7 +480,13 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Reset to defaults").clicked() {
+                    // Shortcuts have their own reset in their window.
+                    let keys = self.keys;
                     self.set_prefs(Prefs::default());
+                    self.keys = keys;
+                }
+                if ui.button("Keyboard shortcuts…").clicked() {
+                    self.shortcuts_open = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(concat!("VisualCraft ", env!("CARGO_PKG_VERSION"))).size(12.0).weak());
@@ -486,6 +503,133 @@ impl App {
                 save_prefs(&now);
             }
             self.prefs = now;
+        }
+    }
+
+    /// Opens the keyboard shortcuts window (for `--shortcuts` pictures).
+    pub fn open_shortcuts(&mut self) {
+        self.shortcuts_open = true;
+    }
+
+    /// Every shortcut, and a way to give a command other keys: click its keys, press the new
+    /// ones. Changes are saved with the other settings.
+    fn shortcuts_window(&mut self, ctx: &egui::Context) {
+        if !self.shortcuts_open {
+            self.capturing = None;
+            return;
+        }
+        let mut open = true;
+        let mut note: Option<String> = None;
+        // A command waiting for keys takes the next key press, before anything else sees it.
+        if let Some(action) = self.capturing {
+            let press = ctx.input_mut(|i| {
+                let found = i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*modifiers, *key)),
+                    _ => None,
+                });
+                if found.is_some() {
+                    i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+                }
+                found
+            });
+            match press {
+                Some((m, Key::Escape)) if m.is_none() => self.capturing = None,
+                Some((m, k)) if keys::usable(m, k) => {
+                    let took = self.keys.bind(action, m, k);
+                    if !took.is_empty() {
+                        let names: Vec<&str> = took.iter().map(|a| a.label()).collect();
+                        note = Some(format!("{} was taken from {}.", keys::shortcut_text(m, k), names.join(", ")));
+                    }
+                    self.capturing = None;
+                }
+                Some(_) => note = Some("Hold Ctrl or Alt with the key (function keys work alone).".into()),
+                None => {}
+            }
+        }
+        let capturing = self.capturing;
+        let dark = self.dark;
+        let mut pick: Option<Action> = None;
+        let mut reset: Option<Action> = None;
+        let mut clear: Option<Action> = None;
+        let mut reset_all = false;
+        let shown = egui::Window::new("Keyboard shortcuts").open(&mut open).fade_in(false).fade_out(false).collapsible(false).resizable(false).default_width(440.0).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(RichText::new("Click a shortcut, then press the new keys. Esc cancels.").size(12.5).color(muted(dark)));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.7).show(ui, |ui| {
+                for (group, actions) in keys::GROUPS {
+                    section(ui, group);
+                    for &action in actions {
+                        ui.horizontal(|ui| {
+                            ui.label(action.label());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let changed = !self.keys.is_default(action);
+                                if changed && icon_button(ui, Icon::Undo, true, "Back to the default keys", None).clicked() {
+                                    reset = Some(action);
+                                }
+                                let waiting = capturing == Some(action);
+                                let text = if waiting {
+                                    "Press keys…".to_string()
+                                } else {
+                                    let t = self.keys.all_text(action);
+                                    if t.is_empty() { "None".into() } else { t }
+                                };
+                                let (fill, words) = if waiting { theme::primary() } else { theme::chip(dark) };
+                                let chip = ui.add(egui::Button::new(RichText::new(text).size(13.0).color(words)).fill(fill).stroke(Stroke::NONE).corner_radius(7)).on_hover_text("Click, then press the new keys. Right-click for no keys.");
+                                if chip.clicked() {
+                                    pick = Some(action);
+                                }
+                                if chip.secondary_clicked() {
+                                    clear = Some(action);
+                                }
+                            });
+                        });
+                    }
+                    ui.add_space(8.0);
+                }
+                section(ui, "Fixed");
+                for (label, keys) in keys::FIXED {
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(keys).size(13.0).color(muted(dark)));
+                        });
+                    });
+                }
+            });
+            if let Some(n) = &note {
+                ui.add_space(6.0);
+                ui.label(RichText::new(n).size(12.5).color(accent()));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Reset all").clicked() {
+                    reset_all = true;
+                }
+            });
+        });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "shortcuts", shown.response.layer_id);
+        }
+        if let Some(a) = pick {
+            self.capturing = if capturing == Some(a) { None } else { Some(a) };
+        }
+        if let Some(a) = reset {
+            self.keys.reset(a);
+        }
+        if let Some(a) = clear {
+            self.keys.clear(a);
+            self.capturing = None;
+        }
+        if reset_all {
+            self.keys = Keymap::default();
+            self.capturing = None;
+        }
+        if let Some(n) = note {
+            self.status = n;
+        }
+        self.shortcuts_open = open;
+        if !open {
+            self.capturing = None;
         }
     }
 
@@ -921,7 +1065,7 @@ impl App {
         if let Some(d) = self.diagram_mut() {
             d.remove(&sel);
         }
-        self.status = "Deleted (Ctrl+Z brings it back)".into();
+        self.status = format!("Deleted ({} brings it back)", self.keys.text(Action::Undo));
     }
 
     fn select_all(&mut self) {
@@ -1393,6 +1537,7 @@ impl App {
         self.new_diagram_window(&ctx);
         self.find_window(&ctx);
         self.settings_window(&ctx);
+        self.shortcuts_window(&ctx);
         self.rename_window(&ctx);
         self.pdf_window(&ctx);
         self.confirm_window(&ctx);
@@ -1458,73 +1603,45 @@ impl App {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.egui_wants_keyboard_input();
-        let cmd = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
-        let cmd_shift = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, k));
-        if cmd_shift(Key::S) {
-            self.save(true, Pending::None);
-        }
-        if cmd(Key::S) {
-            self.save(false, Pending::None);
-        }
-        if cmd(Key::O) {
-            self.request(Pending::Open(None));
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::ALT, Key::B)) {
-            self.hide_right = !self.hide_right;
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
-            self.go_back();
-        }
-        if cmd(Key::B) {
-            self.hide_left = !self.hide_left;
-        }
-        if cmd(Key::N) {
-            self.open_new_diagram();
-        }
-        if cmd(Key::F) {
-            self.open_find("");
-        }
-        if cmd(Key::T) {
-            self.toggle_text_pane();
-        }
-        if typing || self.editing.is_some() || self.find.is_some() {
+        // While the shortcuts window waits for a new combination, keys go to it alone.
+        if self.capturing.is_some() {
             return;
         }
-        if cmd_shift(Key::Z) || cmd(Key::Y) {
-            self.do_redo();
+        let typing = ctx.egui_wants_keyboard_input();
+        let busy = typing || self.editing.is_some() || self.find.is_some();
+        for action in self.keys.pressed(ctx, busy) {
+            match action {
+                Action::Save => self.save(false, Pending::None),
+                Action::SaveAs => self.save(true, Pending::None),
+                Action::Open => self.request(Pending::Open(None)),
+                Action::New => self.open_new_diagram(),
+                Action::Find => self.open_find(""),
+                Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
+                Action::TextPane => self.toggle_text_pane(),
+                Action::Sidebar => self.hide_left = !self.hide_left,
+                Action::Properties => self.hide_right = !self.hide_right,
+                Action::Back => self.go_back(),
+                Action::Undo => self.do_undo(),
+                Action::Redo => self.do_redo(),
+                Action::Copy => self.copy_selection(),
+                Action::Cut => {
+                    self.copy_selection();
+                    self.delete_selection();
+                }
+                Action::Paste => self.paste(),
+                Action::Duplicate => self.duplicate(),
+                Action::SelectAll => self.select_all(),
+                Action::ActualSize => {
+                    let (pan, _) = self.view_state();
+                    self.set_view_state(pan, 1.0);
+                }
+                Action::Fit => self.fit_glide(),
+                Action::ZoomIn => self.zoom_step(true),
+                Action::ZoomOut => self.zoom_step(false),
+            }
         }
-        if cmd(Key::Z) {
-            self.do_undo();
-        }
-        if cmd(Key::C) {
-            self.copy_selection();
-        }
-        if cmd(Key::X) {
-            self.copy_selection();
-            self.delete_selection();
-        }
-        if cmd(Key::V) {
-            self.paste();
-        }
-        if cmd(Key::D) {
-            self.duplicate();
-        }
-        if cmd(Key::A) {
-            self.select_all();
-        }
-        if cmd(Key::Num0) {
-            let (pan, _) = self.view_state();
-            self.set_view_state(pan, 1.0);
-        }
-        if cmd(Key::Num1) {
-            self.fit_glide();
-        }
-        if cmd(Key::Equals) || cmd(Key::Plus) {
-            self.zoom_step(true);
-        }
-        if cmd(Key::Minus) {
-            self.zoom_step(false);
+        if busy {
+            return;
         }
         let (del, esc, f2) = ctx.input(|i| (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace), i.key_pressed(Key::Escape), i.key_pressed(Key::F2)));
         if del {
@@ -1611,17 +1728,17 @@ impl App {
             menu("File").ui(ui, |ui| self.file_menu(ui));
             menu("Edit").ui(ui, |ui| self.edit_menu(ui));
             menu("View").ui(ui, |ui| {
-                if ui.add(egui::Button::new("Zoom in").shortcut_text("Ctrl +")).clicked() {
+                if ui.add(egui::Button::new("Zoom in").shortcut_text(self.keys.text(Action::ZoomIn))).clicked() {
                     self.zoom_step(true);
                 }
-                if ui.add(egui::Button::new("Zoom out").shortcut_text("Ctrl -")).clicked() {
+                if ui.add(egui::Button::new("Zoom out").shortcut_text(self.keys.text(Action::ZoomOut))).clicked() {
                     self.zoom_step(false);
                 }
-                if ui.add(egui::Button::new("Actual size").shortcut_text("Ctrl 0")).clicked() {
+                if ui.add(egui::Button::new("Actual size").shortcut_text(self.keys.text(Action::ActualSize))).clicked() {
                     let (p, _) = self.view_state();
                     self.set_view_state(p, 1.0);
                 }
-                if ui.add(egui::Button::new("Fit diagram").shortcut_text("Ctrl 1")).clicked() {
+                if ui.add(egui::Button::new("Fit diagram").shortcut_text(self.keys.text(Action::Fit))).clicked() {
                     self.fit_glide();
                 }
                 ui.separator();
@@ -1629,16 +1746,19 @@ impl App {
                 check(ui, &mut self.snap, "Snap to grid");
                 check(ui, &mut self.align_guides, "Alignment guides").on_hover_text("Shapes you move or resize catch on the edges, centres and equal gaps of the shapes around them. Hold Alt to move freely.");
                 check(ui, &mut self.show_minimap, "Minimap").on_hover_text(MINIMAP_TIP);
-                toggle_shown(ui, &mut self.hide_left, "Show sidebar", "Ctrl B");
-                toggle_shown(ui, &mut self.hide_right, "Show properties panel", "Ctrl Alt B");
+                toggle_shown(ui, &mut self.hide_left, "Show sidebar", &self.keys.text(Action::Sidebar));
+                toggle_shown(ui, &mut self.hide_right, "Show properties panel", &self.keys.text(Action::Properties));
                 let mut text = self.text.open;
-                if check(ui, &mut text, "Text editor").on_hover_text("The diagram as Mermaid or PlantUML, editable both ways (Ctrl T)").changed() {
+                if check(ui, &mut text, "Text editor").on_hover_text(format!("The diagram as Mermaid or PlantUML, editable both ways ({})", self.keys.text(Action::TextPane))).changed() {
                     self.toggle_text_pane();
                 }
                 check(ui, &mut self.show_props, "Always show properties");
                 check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
                 check(ui, &mut self.dark, "Dark mode");
                 ui.separator();
+                if ui.add(egui::Button::new("Keyboard shortcuts…").shortcut_text(self.keys.text(Action::Shortcuts))).clicked() {
+                    self.shortcuts_open = true;
+                }
                 if ui.button("Settings…").clicked() {
                     self.settings_open = true;
                 }
@@ -1687,10 +1807,10 @@ impl App {
         if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad", None).clicked() {
             self.settings_open = !self.settings_open;
         }
-        if icon_button(ui, Icon::Search, true, "Find a shape, a detail or a diagram (Ctrl+F)", None).clicked() {
+        if icon_button(ui, Icon::Search, true, &format!("Find a shape, a detail or a diagram ({})", self.keys.text(Action::Find)), None).clicked() {
             self.open_find("");
         }
-        if primary(ui, "Save", true).on_hover_text("Ctrl+S").clicked() {
+        if primary(ui, "Save", true).on_hover_text(self.keys.text(Action::Save)).clicked() {
             self.save(false, Pending::None);
         }
         ui.menu_button(RichText::new("Export").size(14.0).color(ink(dark)), |ui| self.export_menu(ui));
@@ -1700,10 +1820,10 @@ impl App {
             ui.add_space(8.0);
         }
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), "Redo (Ctrl+Y)", None).clicked() {
+        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), &format!("Redo ({})", self.keys.text(Action::Redo)), None).clicked() {
             self.do_redo();
         }
-        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), "Undo (Ctrl+Z)", None).clicked() {
+        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), &format!("Undo ({})", self.keys.text(Action::Undo)), None).clicked() {
             self.do_undo();
         }
     }
@@ -1742,7 +1862,7 @@ impl App {
             self.request(Pending::New);
             ui.close();
         }
-        if ui.add(egui::Button::new("Open… (also .vpp, Mermaid, PlantUML, draw.io, XMI, DOT, SQL)").shortcut_text("Ctrl+O")).clicked() {
+        if ui.add(egui::Button::new("Open… (also .vpp, Mermaid, PlantUML, draw.io, XMI, DOT, SQL)").shortcut_text(self.keys.text(Action::Open))).clicked() {
             self.request(Pending::Open(None));
             ui.close();
         }
@@ -1769,11 +1889,11 @@ impl App {
             }
         });
         ui.separator();
-        if ui.add(egui::Button::new("Save").shortcut_text("Ctrl+S")).clicked() {
+        if ui.add(egui::Button::new("Save").shortcut_text(self.keys.text(Action::Save))).clicked() {
             self.save(false, Pending::None);
             ui.close();
         }
-        if ui.add(egui::Button::new("Save as…").shortcut_text("Ctrl+Shift+S")).clicked() {
+        if ui.add(egui::Button::new("Save as…").shortcut_text(self.keys.text(Action::SaveAs))).clicked() {
             self.save(true, Pending::None);
             ui.close();
         }
@@ -1796,27 +1916,27 @@ impl App {
 
     fn edit_menu(&mut self, ui: &mut egui::Ui) {
         let has_sel = !self.sel.is_empty();
-        if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo").shortcut_text("Ctrl+Z")).clicked() {
+        if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo").shortcut_text(self.keys.text(Action::Undo))).clicked() {
             self.do_undo();
         }
-        if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Y")).clicked() {
+        if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text(self.keys.text(Action::Redo))).clicked() {
             self.do_redo();
         }
         ui.separator();
-        if ui.add_enabled(has_sel, egui::Button::new("Cut").shortcut_text("Ctrl+X")).clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Cut").shortcut_text(self.keys.text(Action::Cut))).clicked() {
             self.copy_selection();
             self.delete_selection();
             ui.close();
         }
-        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text(self.keys.text(Action::Copy))).clicked() {
             self.copy_selection();
             ui.close();
         }
-        if ui.add_enabled(!self.clipboard.0.is_empty(), egui::Button::new("Paste").shortcut_text("Ctrl+V")).clicked() {
+        if ui.add_enabled(!self.clipboard.0.is_empty(), egui::Button::new("Paste").shortcut_text(self.keys.text(Action::Paste))).clicked() {
             self.paste();
             ui.close();
         }
-        if ui.add_enabled(has_sel, egui::Button::new("Duplicate").shortcut_text("Ctrl+D")).clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Duplicate").shortcut_text(self.keys.text(Action::Duplicate))).clicked() {
             self.duplicate();
             ui.close();
         }
@@ -1825,7 +1945,7 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.add(egui::Button::new("Select all").shortcut_text("Ctrl+A")).clicked() {
+        if ui.add(egui::Button::new("Select all").shortcut_text(self.keys.text(Action::SelectAll))).clicked() {
             self.select_all();
             ui.close();
         }
@@ -1834,7 +1954,7 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.add(egui::Button::new("Find…").shortcut_text("Ctrl+F")).clicked() {
+        if ui.add(egui::Button::new("Find…").shortcut_text(self.keys.text(Action::Find))).clicked() {
             self.open_find("");
             ui.close();
         }
@@ -1873,17 +1993,17 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.spacing_mut().button_padding = vec2(7.0, 2.0);
                 let text = |ui: &mut egui::Ui, label: String, tip: &str| ui.add(egui::Button::new(RichText::new(label).size(12.5).color(grey)).frame_when_inactive(false)).on_hover_text(tip).clicked();
-                if text(ui, "Fit".into(), "Fit diagram (Ctrl 1)") {
+                if text(ui, "Fit".into(), &format!("Fit diagram ({})", self.keys.text(Action::Fit))) {
                     self.fit_glide();
                 }
-                if text(ui, "+".into(), "Zoom in (Ctrl +)") {
+                if text(ui, "+".into(), &format!("Zoom in ({})", self.keys.text(Action::ZoomIn))) {
                     self.zoom_step(true);
                 }
                 let (pan, zoom) = self.view_state();
-                if text(ui, format!("{}%", (zoom * 100.0) as i32), "Actual size (Ctrl 0)") {
+                if text(ui, format!("{}%", (zoom * 100.0) as i32), &format!("Actual size ({})", self.keys.text(Action::ActualSize))) {
                     self.set_view_state(pan, 1.0);
                 }
-                if text(ui, "−".into(), "Zoom out (Ctrl -)") {
+                if text(ui, "−".into(), &format!("Zoom out ({})", self.keys.text(Action::ZoomOut))) {
                     self.zoom_step(false);
                 }
                 self.update_notice(ui);
@@ -1961,7 +2081,7 @@ impl App {
             ui.add_space(8.0);
             section(ui, "Diagrams");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, Icon::Plus, true, "New diagram (Ctrl+N)", Some(accent())).clicked() {
+                if icon_button(ui, Icon::Plus, true, &format!("New diagram ({})", self.keys.text(Action::New)), Some(accent())).clicked() {
                     self.open_new_diagram();
                 }
             });
@@ -2026,7 +2146,7 @@ impl App {
                 }
                 self.back.retain(|&b| b != gone);
                 self.after_history();
-                self.status = "Diagram deleted (Ctrl+Z brings it back)".into();
+                self.status = format!("Diagram deleted ({} brings it back)", self.keys.text(Action::Undo));
             }
             _ => {}
         }
@@ -2261,7 +2381,7 @@ impl App {
         section(ui, "Linked diagrams");
         ui.add_space(4.0);
         if let Some(name) = back {
-            if ui.button(format!("Back to {name}")).on_hover_text("Alt + Left arrow").clicked() {
+            if ui.button(format!("Back to {name}")).on_hover_text(self.keys.text(Action::Back)).clicked() {
                 self.go_back();
             }
         }
@@ -4308,6 +4428,8 @@ struct Prefs {
     text_pane: bool,
     text_pane_width: f32,
     text_lang: interop::live::Lang,
+    /// Shortcuts the person changed; the rest keep their defaults.
+    shortcuts: Keymap,
 }
 
 impl Default for Prefs {
@@ -4333,6 +4455,7 @@ impl Default for Prefs {
             text_pane: false,
             text_pane_width: textpane::DEFAULT_WIDTH,
             text_lang: interop::live::Lang::Mermaid,
+            shortcuts: Keymap::default(),
         }
     }
 }
@@ -4704,7 +4827,7 @@ impl App {
         }
         let here = self.diagram().filter(|d| d.id == hit.diagram).map(|d| d.name.clone());
         if let (Some(name), true) = (here, before.is_some() && before != Some(hit.diagram)) {
-            self.status = format!("Opened “{name}” · Alt + Left arrow goes back");
+            self.status = format!("Opened “{name}” · {} goes back", self.keys.text(Action::Back));
         }
     }
 

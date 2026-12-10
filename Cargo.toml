@@ -25,6 +25,12 @@ tar = "0.4.46"
 sha2 = "0.11.3"
 self-replace = "1.5.1"
 semver = "1.0.28"
+# PDF export (src/pdf.rs): writing the file, embedding a subset of the font, reading the font.
+pdf-writer = "0.15"
+subsetter = { version = "0.2", default-features = false }
+skrifa = { version = "0.49", default-features = false }
+epaint_default_fonts = "0.38" # the font bytes egui draws with (already used by egui)
+harfrust = { version = "0.15", default-features = false }
 
 # Touchpad pinch on Linux: winit doesn't pass Wayland pinch gestures on, so we listen for them on
 # the app's own Wayland connection (these crates are already used by winit).

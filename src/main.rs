@@ -7,6 +7,7 @@ mod catalog;
 mod interop;
 mod layout;
 mod model;
+mod pdf;
 mod pinch;
 mod render;
 mod sample;
@@ -22,6 +23,9 @@ fn main() -> eframe::Result<()> {
     let mut diagram: Option<String> = None;
     let mut dark = false;
     let mut find: Option<String> = None;
+    let mut pdf_out: Option<PathBuf> = None;
+    let mut all_diagrams = false;
+    let mut page = pdf::PageSize::Fit;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -29,12 +33,37 @@ fn main() -> eframe::Result<()> {
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
             "--find" => find = args.next(),
+            "--pdf" => pdf_out = args.next().map(PathBuf::from),
+            "--all-diagrams" => all_diagrams = true,
+            "--page" => match args.next().as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("a4") => page = pdf::PageSize::A4,
+                Some("letter") => page = pdf::PageSize::Letter,
+                _ => page = pdf::PageSize::Fit,
+            },
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--screenshot out.png]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
         }
+    }
+
+    // Writing a PDF needs no window: export and leave.
+    if let Some(path) = pdf_out {
+        let mut app = app::App::new(None, open);
+        if let Some(name) = &diagram {
+            if !app.show_diagram(name) {
+                eprintln!("Diagram \"{name}\" not found.");
+            }
+        }
+        match app.pdf_bytes(all_diagrams, page).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+            Ok(()) => println!("Wrote {}", path.display()),
+            Err(e) => {
+                eprintln!("Couldn't write the PDF: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
     }
 
     let mut viewport = egui::ViewportBuilder::default()

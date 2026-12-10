@@ -5,6 +5,7 @@ use crate::catalog::{Catalog, ElementSpec, Kind, Shape};
 use crate::model::{self, Diagram, Edge, Node, Project, FILE_EXTENSION};
 use crate::interop;
 use crate::layout;
+use crate::pdf;
 use crate::render::{self, Palette, View};
 use crate::shapes;
 use eframe::egui::{
@@ -96,6 +97,8 @@ enum Picked {
     /// Write the whole project there as a VPP project.
     Vpp,
     Png,
+    /// Write these bytes (a PDF) there.
+    Bytes(Vec<u8>),
 }
 
 /// A file window running on its own thread, so the app keeps drawing while it is open.
@@ -143,6 +146,8 @@ pub struct App {
     /// A paste or duplicate of many shapes waiting to be acknowledged ("Paste" or "Duplicate", how
     /// many), and whether the person asked not to be told again this session.
     big_paste: Option<(&'static str, usize)>,
+    /// The PDF export window, while it is open.
+    pdf_export: Option<PdfExport>,
     big_paste_quiet: bool,
     /// Diagrams (by id) that links were followed from, for Back (Alt ←).
     back: Vec<u64>,
@@ -229,6 +234,7 @@ impl App {
             context_hit: Hit::None,
             confirm: Pending::None,
             big_paste: None,
+            pdf_export: None,
             big_paste_quiet: false,
             back: vec![],
             find: None,
@@ -604,6 +610,12 @@ impl App {
             Picked::Vpp => {
                 let path = if path.extension().is_none() { path.with_extension("vpp") } else { path };
                 self.status = match interop::vpp_write::write(&self.project, &self.cat, &path) {
+                    Ok(()) => format!("Exported {}", path.display()),
+                    Err(e) => format!("Couldn't export: {e}"),
+                }
+            }
+            Picked::Bytes(bytes) => {
+                self.status = match std::fs::write(&path, bytes) {
                     Ok(()) => format!("Exported {}", path.display()),
                     Err(e) => format!("Couldn't export: {e}"),
                 }
@@ -1177,6 +1189,7 @@ impl App {
         self.find_window(&ctx);
         self.settings_window(&ctx);
         self.rename_window(&ctx);
+        self.pdf_window(&ctx);
         self.confirm_window(&ctx);
         self.big_paste_window(&ctx);
 
@@ -1478,6 +1491,10 @@ impl App {
         }
         if ui.button("Drawing (SVG)…").clicked() {
             self.export_svg();
+            ui.close();
+        }
+        if ui.button("PDF…").clicked() {
+            self.pdf_export = Some(PdfExport::default());
             ui.close();
         }
         ui.separator();
@@ -3173,6 +3190,70 @@ impl App {
         }
     }
 
+    /// PDF export: the current diagram or all of them, on pages fitted to each diagram or on A4 or
+    /// Letter (turned to suit each diagram).
+    fn pdf_window(&mut self, ctx: &egui::Context) {
+        let Some(mut opts) = self.pdf_export.take() else { return };
+        let mut open = true;
+        let mut cancel = false;
+        let mut export = false;
+        egui::Window::new("Export PDF").id(egui::Id::unique("pdf-export")).open(&mut open).collapsible(false).resizable(false).default_width(300.0).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            section(ui, "Diagrams");
+            ui.horizontal(|ui| {
+                let count = self.project.diagrams.len();
+                if ui.add(egui::Button::selectable(!opts.all, "Current diagram")).clicked() {
+                    opts.all = false;
+                }
+                if ui.add(egui::Button::selectable(opts.all, format!("All diagrams ({count})"))).clicked() {
+                    opts.all = true;
+                }
+            });
+            ui.add_space(8.0);
+            section(ui, "Page size");
+            ui.horizontal(|ui| {
+                for p in pdf::PageSize::ALL {
+                    if ui.add(egui::Button::selectable(opts.page == p, p.label())).clicked() {
+                        opts.page = p;
+                    }
+                }
+            });
+            field_label(ui, if opts.page == pdf::PageSize::Fit { "Each page is as big as its diagram." } else { "Each diagram is fitted to the page, turned to suit its shape." });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add(primary_button(ui, "Export…")).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    export = true;
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    cancel = true;
+                }
+            });
+        });
+        if export {
+            match self.pdf_bytes(opts.all, opts.page) {
+                Ok(bytes) => {
+                    let name = sanitize(if opts.all { &self.project.name } else { self.diagram().map_or("diagram", |d| d.name.as_str()) });
+                    self.ask_file(Picked::Bytes(bytes), move || rfd::FileDialog::new().add_filter("PDF document", &["pdf"]).set_file_name(format!("{name}.pdf")).save_file());
+                }
+                Err(e) => self.status = e,
+            }
+        } else if open && !cancel {
+            self.pdf_export = Some(opts);
+        }
+    }
+
+    /// The diagrams' names, in project order.
+    #[cfg(test)]
+    pub fn diagram_names(&self) -> Vec<String> {
+        self.project.diagrams.iter().map(|d| d.name.clone()).collect()
+    }
+
+    /// The current diagram, or every diagram in project order, as a PDF.
+    pub fn pdf_bytes(&self, all: bool, page: pdf::PageSize) -> Result<Vec<u8>, String> {
+        let list: Vec<&Diagram> = if all { self.project.diagrams.iter().collect() } else { self.diagram().into_iter().collect() };
+        let title = if all { self.project.name.clone() } else { list.first().map_or(String::new(), |d| d.name.clone()) };
+        pdf::export(&list, &self.cat, page, &title)
+    }
+
     /// The notice after pasting or duplicating more than BIG_PASTE shapes, with "Don't show again"
     /// for the rest of the session.
     fn big_paste_window(&mut self, ctx: &egui::Context) {
@@ -3845,6 +3926,13 @@ fn save_recent(list: &[PathBuf]) {
 /// The most results listed at once; a longer list says how many more there are.
 const FIND_LIMIT: usize = 300;
 
+/// The choices in the PDF export window.
+#[derive(Default)]
+struct PdfExport {
+    all: bool,
+    page: pdf::PageSize,
+}
+
 /// The open search: what is typed, what it found, and which result is picked.
 #[derive(Default)]
 struct Find {
@@ -4116,7 +4204,7 @@ fn key_hint(ui: &mut egui::Ui, key: &str, does: &str) {
 impl App {
     /// Open the search with `query` typed in (Ctrl F opens it empty).
     pub fn open_find(&mut self, query: &str) {
-        let busy = self.new_diagram.is_some() || self.rename_diagram.is_some() || self.big_paste.is_some() || !matches!(self.confirm, Pending::None);
+        let busy = self.new_diagram.is_some() || self.rename_diagram.is_some() || self.big_paste.is_some() || self.pdf_export.is_some() || !matches!(self.confirm, Pending::None);
         if self.find.is_none() && !busy {
             self.find = Some(Find { query: query.to_string(), ..Default::default() });
         }

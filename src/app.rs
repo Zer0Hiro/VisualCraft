@@ -1354,17 +1354,41 @@ impl App {
             self.top_bar(ui)
         });
         egui::Panel::bottom("status").show_separator_line(false).frame(bare(12, 10)).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
-        if !self.hide_left {
-            let outer = egui::Margin { left: 10, right: 4, top: 10, bottom: 2 };
-            egui::Panel::left("left").show_separator_line(false).frame(card(8, 8, 12, outer)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
-        }
+        // The board (grid and diagram) runs under the cards: the side panels only hold their
+        // place and size here, and the cards are drawn above the board once it is painted.
+        let mut board = ui.available_rect_before_wrap();
+        let slot = |ui: &mut egui::Ui, panel: egui::Panel| panel.show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| ui.allocate_space(ui.available_size())).response.rect;
+        let left_outer = egui::Margin { left: 10, right: 4, top: 10, bottom: 2 };
+        let left = (!self.hide_left).then(|| slot(ui, egui::Panel::left("left").default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0)));
+        let before_text = ui.available_rect_before_wrap().left();
         self.text_panel(ui);
-        // On narrow screens the properties panel only opens for a selection, leaving room to draw.
-        if !self.hide_right && (wide || self.show_props || !self.sel.is_empty()) {
-            let outer = egui::Margin { left: 4, right: 10, top: 10, bottom: 2 };
-            egui::Panel::right("right").show_separator_line(false).frame(card(16, 16, 14, outer)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
+        // The text pane is not a card: the board starts beside it when it is open.
+        let after_text = ui.available_rect_before_wrap().left();
+        if after_text > before_text + 0.5 {
+            board.min.x = after_text;
         }
-        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui));
+        // On narrow screens the properties panel only opens for a selection, leaving room to draw.
+        let right_outer = egui::Margin { left: 4, right: 10, top: 10, bottom: 2 };
+        let right = (!self.hide_right && (wide || self.show_props || !self.sel.is_empty()))
+            .then(|| slot(ui, egui::Panel::right("right").default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0)));
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui, board));
+        let float = |ctx: &egui::Context, id: &str, slot: Rect, outer: egui::Margin, frame: egui::Frame, body: &mut dyn FnMut(&mut egui::Ui)| {
+            let rect = Rect::from_min_max(slot.min + vec2(outer.left as f32, outer.top as f32), slot.max - vec2(outer.right as f32, outer.bottom as f32));
+            egui::Area::new(egui::Id::unique(id)).order(egui::Order::Background).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+                ui.set_min_size(rect.size());
+                ui.set_max_size(rect.size());
+                frame.show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    body(ui)
+                });
+            });
+        };
+        if let Some(slot) = left {
+            float(&ctx, "left-card", slot, left_outer, card(8, 8, 12, egui::Margin::ZERO), &mut |ui| self.left_panel(ui));
+        }
+        if let Some(slot) = right {
+            float(&ctx, "right-card", slot, right_outer, card(16, 16, 14, egui::Margin::ZERO), &mut |ui| self.right_panel(ui));
+        }
 
         self.new_diagram_window(&ctx);
         self.find_window(&ctx);
@@ -2714,7 +2738,8 @@ impl App {
 
     // ----- canvas ---------------------------------------------------------
 
-    fn canvas(&mut self, ui: &mut egui::Ui) {
+    /// The canvas takes input in the free middle; it paints over `board`, which reaches under the cards.
+    fn canvas(&mut self, ui: &mut egui::Ui, board: Rect) {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.canvas_rect = resp.rect;
         let rect = resp.rect;
@@ -2770,11 +2795,14 @@ impl App {
             }
         }
 
+        // `with_clip_rect` would narrow to the middle's clip; the board needs the wider one.
+        let mut under = painter.clone();
+        under.set_clip_rect(board.union(rect));
         let painter = painter.with_clip_rect(rect);
         let pal = self.palette();
-        self.paint_grid(&painter, rect);
+        self.paint_grid(&under, board.union(rect));
         let items = render::diagram_items(self.diagram().unwrap(), &self.cat, &pal);
-        render::paint(&painter, &items, &self.view());
+        render::paint(&under, &items, &self.view());
 
         let on_badge = !self.hide_selection && self.link_badges(ui, &painter);
         let on_minimap = self.minimap_input(ui);

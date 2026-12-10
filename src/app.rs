@@ -3733,14 +3733,27 @@ fn family_colour(f: &str) -> Color32 {
     }
 }
 
-/// The app's mark, kept minimal: two dots joined by one line, a single connector, which is what
-/// a diagram is made of.
-fn paint_logo(p: &egui::Painter, r: Rect, col: Color32) {
-    let a = r.left_bottom() + vec2(4.0, -4.0);
-    let b = r.right_top() + vec2(-4.0, 4.0);
-    p.line_segment([a, b], Stroke::new(1.8, col));
-    p.circle_filled(a, 3.0, col);
-    p.circle_filled(b, 3.0, col);
+/// The app's mark: a box and a circle joined by a connector, on a teal tile. It is the same
+/// picture as the app icon (packaging/visualcraft.svg, whose 256-unit coordinates these are), so
+/// the top bar, the window and the launcher all show one icon. The tile carries its own colours,
+/// so the ink colour isn't used.
+fn paint_logo(p: &egui::Painter, r: Rect, _ink: Color32) {
+    let k = r.width().min(r.height()) / 256.0;
+    let o = r.center() - vec2(128.0, 128.0) * k;
+    let at = |x: f32, y: f32| o + vec2(x, y) * k;
+    let round = |units: f32| CornerRadius::same((units * k).round().clamp(0.0, 255.0) as u8);
+    // Like the 16 and 32 px icon files, the tile fills the whole square.
+    p.rect_filled(Rect::from_min_max(at(0.0, 0.0), at(256.0, 256.0)), round(56.0), ACCENT);
+    // The connector leaves the box sideways and turns down into the circle; its ends sit under them.
+    let mut path = vec![at(112.0, 88.0)];
+    path.extend((0..=8).map(|i| {
+        let t = (i as f32 / 8.0 - 1.0) * std::f32::consts::FRAC_PI_2;
+        at(144.0 + 24.0 * t.cos(), 112.0 + 24.0 * t.sin())
+    }));
+    path.push(at(168.0, 150.0));
+    p.add(egui::Shape::line(path, Stroke::new(16.0 * k, Color32::from_rgb(153, 246, 228))));
+    p.rect_filled(Rect::from_min_max(at(48.0, 48.0), at(128.0, 128.0)), round(16.0), Color32::WHITE);
+    p.circle_filled(at(168.0, 168.0), 40.0 * k, Color32::WHITE);
 }
 
 /// A small line picture of a diagram type: a class box for class diagrams, lifelines for

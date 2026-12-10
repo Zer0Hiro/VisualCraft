@@ -73,6 +73,7 @@ jobs:
           name="visualcraft-${GITHUB_REF_NAME}-linux-x86_64"
           mkdir -p "$name"
           cp target/release/visualcraft packaging/visualcraft.desktop packaging/visualcraft.svg README.md "$name/"
+          cp packaging/icons/visualcraft-256.png "$name/visualcraft.png"
           tar czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:

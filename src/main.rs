@@ -19,6 +19,19 @@ mod update;
 use eframe::egui;
 use std::path::PathBuf;
 
+/// The app icon for the window, taskbar and Alt+Tab (X11 and Windows; Wayland takes it from the
+/// desktop file). The same picture as packaging/visualcraft.svg.
+fn window_icon() -> egui::IconData {
+    let png = include_bytes!("../packaging/icons/visualcraft-256.png");
+    match image::load_from_memory_with_format(png, image::ImageFormat::Png) {
+        Ok(img) => {
+            let img = img.into_rgba8();
+            egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
+        }
+        Err(_) => egui::IconData::default(),
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let mut screenshot = None;
     let mut open = None;
@@ -74,7 +87,9 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("VisualCraft")
+        // On Wayland the icon comes from visualcraft.desktop, found through this id.
         .with_app_id("visualcraft")
+        .with_icon(window_icon())
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([900.0, 560.0]);
     if screenshot.is_some() {

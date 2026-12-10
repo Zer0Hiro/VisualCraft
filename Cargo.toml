@@ -1,6 +1,6 @@
 [package]
 name = "visualcraft"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 description = "A lean, modern diagram editor for UML, SysML, BPMN, ERD, ArchiMate, C4, wireframes and more"
 authors = ["zer0hiro"]

@@ -549,6 +549,11 @@ pub fn paint_diagonal(p: &egui::Painter, rect: Rect, from: Color32, to: Color32)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// The look and the mode are shared by the whole program, so tests that change them take
+    /// turns instead of running at the same time.
+    static SWITCHING: Mutex<()> = Mutex::new(());
 
     fn luminance(c: Color32) -> f32 {
         let f = |v: u8| {
@@ -570,6 +575,7 @@ mod tests {
     /// Words stay readable on what they sit on, in both looks.
     #[test]
     fn words_read_on_their_grounds() {
+        let _turn = SWITCHING.lock().unwrap_or_else(|e| e.into_inner());
         for look in Look::ALL {
             set_look(look);
             // Catppuccin's own Text on Base is a little softer than Soft's ink on white.
@@ -596,6 +602,7 @@ mod tests {
     /// colour, a dark outline, or white.
     #[test]
     fn words_read_on_glass() {
+        let _turn = SWITCHING.lock().unwrap_or_else(|e| e.into_inner());
         for look in Look::ALL {
             set_look(look);
             for dark in [false, true] {

@@ -2206,7 +2206,7 @@ impl App {
             section(ui, "Shapes");
         });
         ui.add_space(6.0);
-        ui.add(field(&mut self.palette_query).hint_text("Search shapes"));
+        search_field(ui, &mut self.palette_query, "Search shapes");
         ui.add_space(8.0);
         let Some(kind) = self.diagram().map(|d| d.kind.clone()) else {
             ui.horizontal(|ui| {
@@ -3912,6 +3912,27 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 /// A full-width, one-line text field.
 fn field(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).desired_width(f32::INFINITY).margin(FIELD_MARGIN)
+}
+
+/// The original's search box is a pill: its corners are as round as it is tall (30 px), and
+/// the pointer passing over it changes nothing (vpplatform `v.crr.bl`: `fillRoundRect` and
+/// `drawRoundRect` with arc `f` = 30 in `paintComponent`, `static {}` bytecode 8-13; empty
+/// `mouseEntered`/`mouseExited`).
+const SEARCH_HEIGHT: f32 = 30.0;
+
+/// A full-width search box, round at both ends.
+fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let round = CornerRadius::same((SEARCH_HEIGHT / 2.0) as u8);
+        let w = &mut ui.visuals_mut().widgets;
+        for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+            state.corner_radius = round;
+        }
+        w.hovered = w.inactive;
+        let pad = vec2(SEARCH_HEIGHT / 2.0 - 3.0, FIELD_MARGIN.y);
+        ui.add(field(text).hint_text(hint).margin(pad).min_size(vec2(0.0, SEARCH_HEIGHT)))
+    })
+    .inner
 }
 
 /// Text that can't be edited, in the same box as a field.

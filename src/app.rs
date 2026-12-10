@@ -180,6 +180,11 @@ pub struct App {
     autosave_seen: Option<Project>,
     last_change: f64,
     first_change: Option<f64>,
+    /// Look for a newer release at start.
+    check_updates: bool,
+    update: Option<crate::update::Updater>,
+    /// Start the program again once the window has closed (to run an installed update).
+    restart: bool,
 }
 
 impl App {
@@ -243,6 +248,9 @@ impl App {
             autosave_seen: None,
             last_change: 0.0,
             first_change: None,
+            check_updates: true,
+            update: None,
+            restart: false,
         };
         // Your settings from last time; pictures for checks and tests use the defaults.
         let own_settings = !cfg!(test) && app.screenshot_path.is_none();
@@ -258,6 +266,14 @@ impl App {
             app.run_pending(Pending::Open(Some(p)));
         }
         app
+    }
+
+    /// Looks for a newer release in the background, unless turned off in Settings. Pictures for
+    /// checks and tests never look.
+    pub fn start_update_check(&mut self, ctx: &egui::Context) {
+        if self.check_updates && !cfg!(test) && self.screenshot_path.is_none() {
+            self.update = Some(crate::update::Updater::start(ctx));
+        }
     }
 
     // ----- settings ------------------------------------------------------
@@ -277,13 +293,14 @@ impl App {
             new_connectors: self.new_connectors,
             reopen_last: self.reopen_last,
             autosave_minutes: self.autosave_minutes,
+            check_updates: self.check_updates,
         }
     }
 
     fn set_prefs(&mut self, p: Prefs) {
         (self.dark, self.system_theme, self.ui_scale, self.show_grid, self.snap, self.grid) = (p.dark, p.system_theme, p.ui_scale, p.show_grid, p.snap, p.grid);
         (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
-        (self.hide_left, self.hide_right) = (p.hide_left, p.hide_right);
+        (self.hide_left, self.hide_right, self.check_updates) = (p.hide_left, p.hide_right, p.check_updates);
         // A size or grid from a newer or edited file falls back to a sensible one.
         if !(0.5..=3.0).contains(&self.ui_scale) {
             self.ui_scale = 1.0;
@@ -360,6 +377,9 @@ impl App {
             ui.add_space(8.0);
             section(ui, "Touchpad and mouse");
             check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
+            ui.add_space(8.0);
+            section(ui, "Updates");
+            check(ui, &mut self.check_updates, "Check for updates at start").on_hover_text("Asks GitHub for the newest release when VisualCraft starts.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Reset to defaults").clicked() {
@@ -1082,6 +1102,17 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let exe = self.update.as_ref().and_then(|u| u.exe.clone());
+        if let (true, Some(exe)) = (self.restart, exe) {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.args(self.path.iter());
+            if let Err(e) = cmd.spawn() {
+                eprintln!("couldn't start the new version: {e}");
+            }
+        }
+    }
 }
 
 impl App {
@@ -1572,6 +1603,7 @@ impl App {
                 if text(ui, "−".into(), "Zoom out (Ctrl -)") {
                     self.zoom_step(false);
                 }
+                self.update_notice(ui);
                 ui.add_space(12.0);
                 // Whatever room is left goes to the summary, cut short on small windows.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1589,6 +1621,48 @@ impl App {
                 });
             });
         });
+    }
+
+    /// The status line's word on a newer version: install it, restart into it, or read about it.
+    fn update_notice(&mut self, ui: &mut egui::Ui) {
+        use crate::update::State;
+        let Some(updater) = &self.update else { return };
+        let state = updater.state();
+        let link = |ui: &mut egui::Ui, label: String, color: Color32, tip: &str| {
+            ui.add_space(12.0);
+            ui.add(egui::Button::new(RichText::new(label).size(12.5).color(color).strong()).frame_when_inactive(false)).on_hover_text(tip).clicked()
+        };
+        match state {
+            State::Checking | State::UpToDate => {}
+            State::Available(r) if r.installable() => {
+                if link(ui, format!("Update to {}", r.version), ACCENT, "Download and install the new version") {
+                    updater.install();
+                }
+            }
+            State::Available(r) => {
+                if link(ui, format!("Version {} is out", r.version), ACCENT, "Open the release page (update with your package manager)") {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&r.page));
+                }
+            }
+            State::Downloading(r) => {
+                ui.add_space(12.0);
+                ui.spinner();
+                ui.label(RichText::new(format!("Downloading {} ", r.version)).size(12.5).color(muted(self.dark)));
+            }
+            State::Installed(r) => {
+                if link(ui, format!("Restart to use {}", r.version), ACCENT, "Close VisualCraft and start the new version") {
+                    self.restart = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            State::Failed { release, error } => {
+                let tip = format!("Update failed: {error}. Click to download it from GitHub instead.");
+                if link(ui, "Update failed".into(), Color32::from_rgb(220, 38, 38), &tip) {
+                    let page = release.map_or("https://github.com/Zer0Hiro/VisualCraft/releases".to_string(), |r| r.page);
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(page));
+                }
+            }
+        }
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
@@ -2902,7 +2976,8 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             1 => self.run_pending(action),
-            _ => {}
+            // Cancelling a quit also cancels the restart that asked for it.
+            _ => self.restart = false,
         }
     }
 }
@@ -3441,6 +3516,8 @@ struct Prefs {
     reopen_last: bool,
     /// Save a VisualCraft project with unsaved changes every so many minutes; 0 is off.
     autosave_minutes: u32,
+    /// Look for a newer release on GitHub at start.
+    check_updates: bool,
 }
 
 impl Default for Prefs {
@@ -3459,6 +3536,7 @@ impl Default for Prefs {
             new_connectors: model::ConnectorStyle::default(),
             reopen_last: false,
             autosave_minutes: 0,
+            check_updates: true,
         }
     }
 }

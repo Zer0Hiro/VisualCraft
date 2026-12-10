@@ -18,6 +18,13 @@ flate2 = "1"
 base64 = "0.22"
 # Writing .vpp projects (SQLite databases); bundled so nothing needs installing.
 rusqlite = { version = "0.37", features = ["bundled"] }
+# Updating itself from GitHub Releases (src/update.rs).
+ureq = { version = "3.6.0", features = ["json"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+tar = "0.4.46"
+sha2 = "0.11.3"
+self-replace = "1.5.1"
+semver = "1.0.28"
 
 # Touchpad pinch on Linux: winit doesn't pass Wayland pinch gestures on, so we listen for them on
 # the app's own Wayland connection (these crates are already used by winit).

@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[path = "textpane.rs"]
+mod textpane;
+
 pub const GRID: f32 = 10.0;
 pub const UNDO_LIMIT: usize = 30;
 pub const RECENT_LIMIT: usize = 10;
@@ -157,6 +160,8 @@ pub struct App {
     back: Vec<u64>,
     /// The search over the whole project (Ctrl F), while it is open.
     find: Option<Find>,
+    /// The text editor pane (Ctrl T).
+    text: textpane::TextPane,
     frames: u64,
     screenshot_path: Option<PathBuf>,
     capture: Option<(Capture, u32)>,
@@ -250,6 +255,7 @@ impl App {
             big_paste_quiet: false,
             back: vec![],
             find: None,
+            text: textpane::TextPane::new(),
             frames: 0,
             screenshot_path,
             capture: None,
@@ -325,6 +331,9 @@ impl App {
             check_updates: self.check_updates,
             align_guides: self.align_guides,
             minimap: self.show_minimap,
+            text_pane: self.text.open,
+            text_pane_width: self.text.width,
+            text_lang: self.text.lang,
         }
     }
 
@@ -333,6 +342,8 @@ impl App {
         (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
         (self.hide_left, self.hide_right, self.check_updates) = (p.hide_left, p.hide_right, p.check_updates);
         (self.align_guides, self.show_minimap) = (p.align_guides, p.minimap);
+        (self.text.open, self.text.lang) = (p.text_pane, p.text_lang);
+        self.text.set_width(p.text_pane_width);
         // A size or grid from a newer or edited file falls back to a sensible one.
         if !(0.5..=3.0).contains(&self.ui_scale) {
             self.ui_scale = 1.0;
@@ -1212,6 +1223,7 @@ impl App {
         if !self.hide_left {
             egui::Panel::left("left").show_separator_line(true).frame(flat(8, 8, 12, 0)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
         }
+        self.text_panel(ui);
         // On narrow screens the properties panel only opens for a selection, leaving room to draw.
         if !self.hide_right && (wide || self.show_props || !self.sel.is_empty()) {
             egui::Panel::right("right").show_separator_line(true).frame(flat(16, 16, 14, 0)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
@@ -1312,6 +1324,9 @@ impl App {
         }
         if cmd(Key::F) {
             self.open_find("");
+        }
+        if cmd(Key::T) {
+            self.toggle_text_pane();
         }
         if typing || self.editing.is_some() || self.find.is_some() {
             return;
@@ -1446,6 +1461,10 @@ impl App {
                 check(ui, &mut self.show_minimap, "Minimap").on_hover_text(MINIMAP_TIP);
                 toggle_shown(ui, &mut self.hide_left, "Show sidebar", "Ctrl B");
                 toggle_shown(ui, &mut self.hide_right, "Show properties panel", "Ctrl Alt B");
+                let mut text = self.text.open;
+                if check(ui, &mut text, "Text editor").on_hover_text("The diagram as Mermaid or PlantUML, editable both ways (Ctrl T)").changed() {
+                    self.toggle_text_pane();
+                }
                 check(ui, &mut self.show_props, "Always show properties");
                 check(ui, &mut self.scroll_zooms, "Scroll zooms (touchpad)").on_hover_text("Two-finger scrolling up and down zooms; Shift + scroll pans. Ctrl + scroll always zooms.");
                 check(ui, &mut self.dark, "Dark mode");
@@ -3965,6 +3984,10 @@ struct Prefs {
     align_guides: bool,
     /// The overview in the canvas corner.
     minimap: bool,
+    /// The text editor pane: open, how wide, and in which language.
+    text_pane: bool,
+    text_pane_width: f32,
+    text_lang: interop::live::Lang,
 }
 
 impl Default for Prefs {
@@ -3986,6 +4009,9 @@ impl Default for Prefs {
             check_updates: true,
             align_guides: true,
             minimap: true,
+            text_pane: false,
+            text_pane_width: textpane::DEFAULT_WIDTH,
+            text_lang: interop::live::Lang::Mermaid,
         }
     }
 }

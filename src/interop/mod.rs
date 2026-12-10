@@ -6,6 +6,7 @@
 pub mod code;
 mod dot;
 mod drawio;
+pub mod live;
 mod mermaid;
 mod plantuml;
 mod sql;
@@ -341,17 +342,8 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
             let spec = cat.spec(&n.elem);
             let rect = n.rect.unwrap_or_else(|| {
                 unplaced.push(id);
-                let mut size = spec.size;
-                if spec.shape() == Shape::Classifier || !n.body.is_empty() {
-                    let longest = n.body.lines().chain([n.name.as_str()]).map(|l| l.chars().count()).max().unwrap_or(0) as f32;
-                    size.x = size.x.max((longest * 7.0 + 24.0).min(320.0));
-                    let lines = n.body.lines().filter(|l| l.trim() != "--").count() as f32;
-                    let parts = n.body.lines().filter(|l| l.trim() == "--").count() as f32;
-                    size.y = size.y.max(30.0 + lines * 15.0 + parts * 8.0 + 10.0);
-                } else if !crate::shapes::is_lifeline(spec.shape()) {
-                    size.x = size.x.max((n.name.chars().count() as f32 * 7.0 + 24.0).min(260.0));
-                }
-                [0.0, 0.0, (size.x / 10.0).ceil() * 10.0, (size.y / 10.0).ceil() * 10.0]
+                let [w, h] = natural_size(n, cat);
+                [0.0, 0.0, w, h]
             });
             d.nodes.push(Node {
                 id,
@@ -395,6 +387,23 @@ pub fn finish(name: String, sketches: Vec<Sketch>, cat: &Catalog) -> Project {
         p.diagrams[di].nodes[ni].link = by_key.get(&key).copied();
     }
     p
+}
+
+/// The size a shape gets when its file gives none: the element's usual size, grown to fit
+/// its name and members.
+fn natural_size(n: &SNode, cat: &Catalog) -> [f32; 2] {
+    let spec = cat.spec(&n.elem);
+    let mut size = spec.size;
+    if spec.shape() == Shape::Classifier || !n.body.is_empty() {
+        let longest = n.body.lines().chain([n.name.as_str()]).map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+        size.x = size.x.max((longest * 7.0 + 24.0).min(320.0));
+        let lines = n.body.lines().filter(|l| l.trim() != "--").count() as f32;
+        let parts = n.body.lines().filter(|l| l.trim() == "--").count() as f32;
+        size.y = size.y.max(30.0 + lines * 15.0 + parts * 8.0 + 10.0);
+    } else if !crate::shapes::is_lifeline(spec.shape()) {
+        size.x = size.x.max((n.name.chars().count() as f32 * 7.0 + 24.0).min(260.0));
+    }
+    [(size.x / 10.0).ceil() * 10.0, (size.y / 10.0).ceil() * 10.0]
 }
 
 /// Message types: (label, our palette tool, the type saved in a .vpp `actionType`).

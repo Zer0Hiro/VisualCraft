@@ -29,6 +29,7 @@ fn main() -> eframe::Result<()> {
     let mut all_diagrams = false;
     let mut page = pdf::PageSize::Fit;
     let mut zoom: Option<f32> = None;
+    let mut text_pane: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -44,8 +45,9 @@ fn main() -> eframe::Result<()> {
                 _ => page = pdf::PageSize::Fit,
             },
             "--zoom" => zoom = args.next().and_then(|z| z.parse().ok()),
+            "--text-pane" => text_pane = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--zoom FACTOR] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -96,6 +98,9 @@ fn main() -> eframe::Result<()> {
         app.start_zoom = zoom;
         if let Some(text) = &find {
             app.open_find(text);
+        }
+        if let Some(lang) = &text_pane {
+            app.open_text_pane(lang);
         }
         app.pinch = pinch::start(cc);
         app.start_update_check(&cc.egui_ctx);

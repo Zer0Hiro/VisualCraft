@@ -3733,27 +3733,87 @@ fn family_colour(f: &str) -> Color32 {
     }
 }
 
-/// The app's mark: a box and a circle joined by a connector, on a teal tile. It is the same
-/// picture as the app icon (packaging/visualcraft.svg, whose 256-unit coordinates these are), so
-/// the top bar, the window and the launcher all show one icon. The tile carries its own colours,
-/// so the ink colour isn't used.
+/// The app's mark: a teal rounded square, a blue circle and an amber diamond that overlap, each
+/// overlap in its own darker colour. It is the same picture as the app icon
+/// (packaging/visualcraft.svg, whose 256-unit coordinates these are, cropped to the mark as the
+/// 16 and 32 px icon files are), so the top bar, the window and the launcher all show one icon.
+/// The shapes carry their own colours and read on light and dark bars, so the ink colour isn't
+/// used. Everything is a filled outline, so it stays sharp at any scale.
 fn paint_logo(p: &egui::Painter, r: Rect, _ink: Color32) {
-    let k = r.width().min(r.height()) / 256.0;
-    let o = r.center() - vec2(128.0, 128.0) * k;
-    let at = |x: f32, y: f32| o + vec2(x, y) * k;
-    let round = |units: f32| CornerRadius::same((units * k).round().clamp(0.0, 255.0) as u8);
-    // Like the 16 and 32 px icon files, the tile fills the whole square.
-    p.rect_filled(Rect::from_min_max(at(0.0, 0.0), at(256.0, 256.0)), round(56.0), ACCENT);
-    // The connector leaves the box sideways and turns down into the circle; its ends sit under them.
-    let mut path = vec![at(112.0, 88.0)];
-    path.extend((0..=8).map(|i| {
-        let t = (i as f32 / 8.0 - 1.0) * std::f32::consts::FRAC_PI_2;
-        at(144.0 + 24.0 * t.cos(), 112.0 + 24.0 * t.sin())
-    }));
-    path.push(at(168.0, 150.0));
-    p.add(egui::Shape::line(path, Stroke::new(16.0 * k, Color32::from_rgb(153, 246, 228))));
-    p.rect_filled(Rect::from_min_max(at(48.0, 48.0), at(128.0, 128.0)), round(16.0), Color32::WHITE);
-    p.circle_filled(at(168.0, 168.0), 40.0 * k, Color32::WHITE);
+    use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
+    const CROP: (f32, f32, f32) = (18.0, 14.0, 222.0);
+    let k = r.width().min(r.height()) / CROP.2;
+    let o = r.center() - vec2(CROP.0 + CROP.2 / 2.0, CROP.1 + CROP.2 / 2.0) * k;
+    // Outlines in icon units, clockwise on screen.
+    let rounded = |c: Pos2, half: f32, radius: f32| -> Vec<Pos2> {
+        let inner = half - radius;
+        let mut pts = Vec::with_capacity(4 * 9);
+        for (corner, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate() {
+            for i in 0..=8 {
+                let t = (corner as f32 + i as f32 / 8.0) * FRAC_PI_2;
+                pts.push(pos2(c.x + sx * inner + radius * t.cos(), c.y + sy * inner + radius * t.sin()));
+            }
+        }
+        pts
+    };
+    let square = rounded(pos2(86.0, 90.0), 64.0, 28.0);
+    let circle: Vec<Pos2> = (0..64)
+        .map(|i| {
+            let t = i as f32 / 64.0 * TAU;
+            pos2(170.0 + 66.0 * t.cos(), 104.0 + 66.0 * t.sin())
+        })
+        .collect();
+    // The diamond is a rounded square turned 45 degrees about its centre.
+    let centre = pos2(112.0, 160.0);
+    let diamond: Vec<Pos2> = rounded(centre, 50.0, 18.0)
+        .into_iter()
+        .map(|q| {
+            let d = q - centre;
+            centre + vec2(d.x - d.y, d.x + d.y) * FRAC_1_SQRT_2
+        })
+        .collect();
+    let fill = |pts: &[Pos2], rgb: (u8, u8, u8)| {
+        if pts.len() >= 3 {
+            let pts = pts.iter().map(|q| o + q.to_vec2() * k).collect();
+            p.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(rgb.0, rgb.1, rgb.2), Stroke::NONE));
+        }
+    };
+    let square_circle = convex_overlap(&square, &circle);
+    let diamond_square = convex_overlap(&diamond, &square);
+    let diamond_circle = convex_overlap(&diamond, &circle);
+    fill(&square, (0x2d, 0xd4, 0xbf));
+    fill(&circle, (0x3b, 0x82, 0xf6));
+    fill(&square_circle, (0x0e, 0x74, 0x90));
+    fill(&diamond, (0xfb, 0xbf, 0x24));
+    fill(&diamond_square, (0x0f, 0x76, 0x6e));
+    fill(&diamond_circle, (0x1e, 0x40, 0xaf));
+    fill(&convex_overlap(&diamond_square, &circle), (0x13, 0x4e, 0x4a));
+}
+
+/// The part two convex outlines share (both clockwise on screen): `a` cut by each edge of `b`.
+fn convex_overlap(a: &[Pos2], b: &[Pos2]) -> Vec<Pos2> {
+    let mut out = a.to_vec();
+    for (i, &e0) in b.iter().enumerate() {
+        let e1 = b[(i + 1) % b.len()];
+        let edge = e1 - e0;
+        // Positive on the inner side of the edge.
+        let side = |q: Pos2| edge.x * (q.y - e0.y) - edge.y * (q.x - e0.x);
+        let input = std::mem::take(&mut out);
+        for (j, &cur) in input.iter().enumerate() {
+            let prev = input[(j + input.len() - 1) % input.len()];
+            let (sp, sc) = (side(prev), side(cur));
+            if (sp >= 0.0) != (sc >= 0.0) {
+                out.push(prev + (cur - prev) * (sp / (sp - sc)));
+            }
+            if sc >= 0.0 {
+                out.push(cur);
+            }
+        }
+        if out.is_empty() {
+            break;
+        }
+    }
+    out
 }
 
 /// A small line picture of a diagram type: a class box for class diagrams, lifelines for

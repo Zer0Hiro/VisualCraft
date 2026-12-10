@@ -4,8 +4,10 @@
 
 mod app;
 mod catalog;
+mod guides;
 mod interop;
 mod layout;
+mod minimap;
 mod model;
 mod pdf;
 mod pinch;
@@ -26,6 +28,7 @@ fn main() -> eframe::Result<()> {
     let mut pdf_out: Option<PathBuf> = None;
     let mut all_diagrams = false;
     let mut page = pdf::PageSize::Fit;
+    let mut zoom: Option<f32> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -40,8 +43,9 @@ fn main() -> eframe::Result<()> {
                 Some("letter") => page = pdf::PageSize::Letter,
                 _ => page = pdf::PageSize::Fit,
             },
+            "--zoom" => zoom = args.next().and_then(|z| z.parse().ok()),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--zoom FACTOR] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -89,6 +93,7 @@ fn main() -> eframe::Result<()> {
                 eprintln!("Diagram \"{name}\" not found.");
             }
         }
+        app.start_zoom = zoom;
         if let Some(text) = &find {
             app.open_find(text);
         }

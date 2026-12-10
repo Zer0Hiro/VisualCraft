@@ -497,11 +497,12 @@ impl App {
                     self.set_prefs(Prefs::default());
                     self.keys = keys;
                 }
-                if ui.button("Keyboard shortcuts…").clicked() {
+                let tip = format!("Keyboard shortcuts ({})", self.keys.text(Action::Shortcuts));
+                if icon_button(ui, Icon::Keyboard, true, &tip, None).clicked() {
                     self.shortcuts_open = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(concat!("VisualCraft ", env!("CARGO_PKG_VERSION"))).size(12.0).weak());
+                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).size(12.0).weak()).on_hover_text("VisualCraft version");
                 });
             });
         });
@@ -519,6 +520,10 @@ impl App {
     }
 
     /// Opens the keyboard shortcuts window (for `--shortcuts` pictures).
+    pub fn open_settings(&mut self) {
+        self.settings_open = true;
+    }
+
     pub fn open_shortcuts(&mut self) {
         self.shortcuts_open = true;
     }
@@ -3959,6 +3964,7 @@ enum Icon {
     Sliders,
     Plus,
     Search,
+    Keyboard,
 }
 
 /// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
@@ -4005,6 +4011,17 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
             p.line_segment([c - vec2(0.0, 5.5), c + vec2(0.0, 5.5)], w);
         }
         Icon::Search => paint_magnifier(p, c, 1.0, w),
+        Icon::Keyboard => {
+            // A keyboard: a rounded outline, two rows of keys and a space bar.
+            p.rect_stroke(Rect::from_center_size(c, vec2(17.0, 12.0)), CornerRadius::same(2), w, StrokeKind::Middle);
+            for (row, y) in [(4, -2.5), (3, 0.5)] {
+                for i in 0..row {
+                    let x = (i as f32 - (row - 1) as f32 / 2.0) * 3.5;
+                    p.circle_filled(c + vec2(x, y), 0.9, colour);
+                }
+            }
+            p.line_segment([c + vec2(-3.5, 3.5), c + vec2(3.5, 3.5)], w);
+        }
     }
     resp.on_hover_text(tip)
 }

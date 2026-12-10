@@ -43,7 +43,8 @@ const GLIDE_LONG_SECS: f32 = 0.28;
 const ZOOM_SECS: f32 = 0.12;
 /// The rings around a shape just arrived at last this long.
 const PULSE_SECS: f32 = 0.6;
-/// The search, dialogs and messages fade in over this long.
+/// The search, dialogs and messages fade in over this long, linearly (alpha = elapsed / duration),
+/// the same curve as the original's only fade (`v.pg.af`, 500 ms there, out of white).
 const FADE_SECS: f32 = 0.14;
 /// Buttons, rows and tiles fade to their hover fill over this long.
 const HOVER_SECS: f32 = 0.12;

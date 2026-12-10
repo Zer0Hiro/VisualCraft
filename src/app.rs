@@ -204,6 +204,8 @@ pub struct App {
     fades: HashMap<&'static str, (f64, u64)>,
     /// Settings > Appearance: nothing glides, pulses or fades.
     reduce_motion: bool,
+    /// Where the glass cards lie this frame, for the canvas to soften what is under them.
+    glass: Vec<Rect>,
     /// Shapes being moved or resized catch on the edges, centres and gaps of those around them.
     align_guides: bool,
     /// What lines up right now, drawn while dragging.
@@ -212,6 +214,8 @@ pub struct App {
     minimap: crate::minimap::Minimap,
     /// `--zoom`: the zoom a screenshot is taken at, instead of fitting the diagram.
     pub start_zoom: Option<f32>,
+    /// Where the pointer rests in a picture of the interface (`--hover X,Y`).
+    pub hover_at: Option<Pos2>,
     /// The mode and motion the style was last built for.
     style_applied: Option<(bool, bool, theme::Look)>,
     file_window: Option<FileWindow>,
@@ -309,11 +313,13 @@ impl App {
             glide: None,
             fades: HashMap::new(),
             reduce_motion: false,
+            glass: Vec::new(),
             align_guides: true,
             guides: Default::default(),
             show_minimap: true,
             minimap: Default::default(),
             start_zoom: None,
+            hover_at: None,
             style_applied: None,
             file_window: None,
             close_now: false,
@@ -1452,6 +1458,13 @@ impl eframe::App for App {
         self.draw(ui);
     }
 
+    /// For pictures of the interface: the pointer rests where `--hover` put it.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(at) = self.hover_at {
+            raw.events.push(egui::Event::PointerMoved(at));
+        }
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let exe = self.update.as_ref().and_then(|u| u.exe.clone());
         if let (true, Some(exe)) = (self.restart, exe) {
@@ -1507,7 +1520,7 @@ impl App {
         // properties are rounded cards that float on a backdrop, which also lies under the canvas.
         let dark = self.dark;
         let bare = |left: i8, right: i8| egui::Frame::new().inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
-        let card = |left: i8, right: i8, top: i8, outer: egui::Margin| egui::Frame::new().fill(panel_fill(dark)).corner_radius(14).shadow(theme::card_shadow(dark)).outer_margin(outer).inner_margin(egui::Margin { left, right, top, bottom: 6 });
+        let card = |left: i8, right: i8, top: i8, outer: egui::Margin| egui::Frame::new().fill(theme::glass_fill(dark)).stroke(Stroke::new(1.0, theme::glass_rim(dark))).corner_radius(CARD_ROUND).shadow(theme::card_shadow(dark)).outer_margin(outer).inner_margin(egui::Margin { left, right, top, bottom: 6 });
         let (from, to) = theme::backdrop(dark);
         theme::paint_diagonal(ui.painter(), ctx.content_rect(), from, to);
         egui::Panel::top("menu").show_separator_line(false).frame(bare(14, 10)).exact_size(44.0).show(ui, |ui| {
@@ -1533,16 +1546,30 @@ impl App {
         let right_outer = egui::Margin { left: 4, right: 10, top: 10, bottom: 2 };
         let right = (!self.hide_right && (wide || self.show_props || !self.sel.is_empty()))
             .then(|| slot(ui, egui::Panel::right("right").default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0)));
+        // The cards are glass: the canvas softens what it paints under each of them.
+        let within = |slot: Rect, outer: egui::Margin| Rect::from_min_max(slot.min + vec2(outer.left as f32, outer.top as f32), slot.max - vec2(outer.right as f32, outer.bottom as f32));
+        self.glass = left.map(|s| within(s, left_outer)).into_iter().chain(right.map(|s| within(s, right_outer))).collect();
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui, board));
         let float = |ctx: &egui::Context, id: &str, slot: Rect, outer: egui::Margin, frame: egui::Frame, body: &mut dyn FnMut(&mut egui::Ui)| {
-            let rect = Rect::from_min_max(slot.min + vec2(outer.left as f32, outer.top as f32), slot.max - vec2(outer.right as f32, outer.bottom as f32));
+            let rect = within(slot, outer);
             egui::Area::new(egui::Id::unique(id)).order(egui::Order::Background).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
                 ui.set_min_size(rect.size());
                 ui.set_max_size(rect.size());
-                frame.show(ui, |ui| {
+                let sheen = ui.painter().add(egui::Shape::Noop);
+                let shown = frame.show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     body(ui)
                 });
+                // Light falls on the top of the glass and fades out a little way down.
+                let top = Rect::from_min_size(shown.response.rect.min, vec2(shown.response.rect.width(), 120.0)).shrink2(vec2(CARD_ROUND as f32, 1.0));
+                let (lit, clear) = (Color32::from_white_alpha(theme::glass_sheen(dark)), Color32::TRANSPARENT);
+                let mut mesh = egui::Mesh::default();
+                for (at, colour) in [(top.left_top(), lit), (top.right_top(), lit), (top.left_bottom(), clear), (top.right_bottom(), clear)] {
+                    mesh.colored_vertex(at, colour);
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(1, 2, 3);
+                ui.painter().set(sheen, egui::Shape::mesh(mesh));
             });
         };
         if let Some(slot) = left {
@@ -1735,7 +1762,8 @@ impl App {
             for (w, more) in [(&mut v.widgets.inactive, 0), (&mut v.widgets.hovered, 28), (&mut v.widgets.active, 44), (&mut v.widgets.open, 28)] {
                 w.weak_bg_fill = wash(base + more);
                 w.bg_fill = wash(base + more);
-                w.bg_stroke = Stroke::new(1.0, wash(base + 60));
+                // The rim brightens with the fill, like light catching the edge of glass.
+                w.bg_stroke = Stroke::new(1.0, wash(base + 60 + more * 3));
             }
             ui.spacing_mut().item_spacing.x = 2.0;
             let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
@@ -2251,17 +2279,15 @@ impl App {
                     let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
                     let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE_H), Sense::click());
                     let v = ui.visuals();
-                    // Each shape on its own soft card, which fades to the hover fill.
-                    let bg = if active {
-                        row_fill(dark)
-                    } else {
-                        let rest = theme::mix(panel_fill(dark), accent(), if dark { 0.07 } else { 0.04 });
-                        theme::mix(rest, v.widgets.hovered.weak_bg_fill, ui.ctx().animate_bool(resp.id, resp.hovered()))
-                    };
+                    // Each shape on its own soft card, which turns to glass under the pointer.
+                    let bg = if active { row_fill(dark) } else { theme::tile_fill(dark) };
                     ui.painter().rect_filled(rect.shrink(2.5), CornerRadius::same(theme::RADIUS), bg);
+                    if !active {
+                        paint_glass(ui.painter(), rect.shrink(2.5), theme::RADIUS, ui.ctx().animate_bool(resp.id, resp.hovered()), dark);
+                    }
                     let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(28.0, 20.0));
                     // The little pictures take a tint of the accent inside.
-                    let (line, inside) = if active { (accent(), bg) } else { (icon_ink(dark), theme::mix(bg, accent(), if dark { 0.3 } else { 0.2 })) };
+                    let (line, inside) = if active { (accent(), bg) } else { (icon_ink(dark), theme::mix(theme::over(bg, panel_fill(dark)), accent(), if dark { 0.3 } else { 0.2 })) };
                     paint_icon(ui.painter(), &spec, icon, &Palette::light(), Some((line, inside)));
                     let font = FontId::proportional(11.0);
                     let colour = if active { v.strong_text_color() } else { v.text_color() };
@@ -2941,6 +2967,11 @@ impl App {
         self.paint_grid(&under, board.union(rect));
         let items = render::diagram_items(self.diagram().unwrap(), &self.cat, &pal);
         render::paint(&under, &items, &self.view());
+        // Under a glass card the diagram is only a soft outline of itself.
+        for card in &self.glass {
+            under.rect_filled(*card, CornerRadius::same(CARD_ROUND), theme::glass_ground(self.dark));
+            render::paint_soft(&under, &items, &self.view(), card.intersect(under.clip_rect()), theme::GLASS_BLUR, theme::GLASS_COPIES, theme::glass_copy(self.dark));
+        }
 
         let on_badge = !self.hide_selection && self.link_badges(ui, &painter);
         let on_minimap = self.minimap_input(ui);
@@ -3975,7 +4006,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
     let p = ui.painter();
     let lit = ui.ctx().animate_bool(resp.id, enabled && resp.hovered());
     if lit > 0.0 {
-        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(lit));
+        paint_glass(p, rect, 6, lit, dark);
     }
     let colour = match (tint, enabled) {
         (Some(t), true) => t,
@@ -4024,6 +4055,23 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
         }
     }
     resp.on_hover_text(tip)
+}
+
+/// How round the floating cards are.
+const CARD_ROUND: u8 = 14;
+
+/// A pane of glass over `rect`, for a button or a row under the pointer: a see-through fill, a
+/// thin rim and a bright line along the top. `lit` (0 to 1) fades it in.
+fn paint_glass(p: &egui::Painter, rect: Rect, round: u8, lit: f32, dark: bool) {
+    if lit <= 0.0 {
+        return;
+    }
+    let (fill, rim, shine) = theme::glass_hover(dark);
+    p.rect(rect, CornerRadius::same(round), fill.gamma_multiply(lit), Stroke::new(1.0, rim.gamma_multiply(lit)), StrokeKind::Inside);
+    let inset = round as f32 * 0.7 + 1.0;
+    if rect.width() > inset * 2.0 + 2.0 {
+        p.line_segment([pos2(rect.left() + inset, rect.top() + 1.0), pos2(rect.right() - inset, rect.top() + 1.0)], Stroke::new(1.0, shine.gamma_multiply(lit)));
+    }
 }
 
 /// Fast at first, settling.
@@ -4099,10 +4147,12 @@ fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
     visuals.widgets.inactive.weak_bg_fill = panel;
     visuals.widgets.inactive.bg_fill = panel;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
-    visuals.widgets.hovered.weak_bg_fill = hover;
-    visuals.widgets.hovered.bg_fill = hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, edge);
-    visuals.widgets.open.weak_bg_fill = hover;
+    // Under the pointer a button turns to glass: a see-through tint with a light rim.
+    let (glass, rim, _) = theme::glass_hover(dark);
+    visuals.widgets.hovered.weak_bg_fill = glass;
+    visuals.widgets.hovered.bg_fill = glass;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, theme::over(rim, edge));
+    visuals.widgets.open.weak_bg_fill = glass;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, edge);
     visuals.widgets.active.weak_bg_fill = hover;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, edge);
@@ -4268,7 +4318,7 @@ fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str, family: C
     if selected {
         p.rect_filled(rect, round, row_fill(dark));
     } else if lit > 0.0 {
-        p.rect_filled(rect, round, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(lit));
+        paint_glass(p, rect, theme::RADIUS, lit, dark);
     }
     // The diagram type's picture on a round tile in its family's colour.
     let glyph = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(18.0, 18.0));

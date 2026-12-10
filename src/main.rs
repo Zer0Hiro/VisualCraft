@@ -49,6 +49,7 @@ fn main() -> eframe::Result<()> {
     let mut zoom: Option<f32> = None;
     let mut text_pane: Option<String> = None;
     let mut select: Option<String> = None;
+    let mut hover: Option<egui::Pos2> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -72,8 +73,14 @@ fn main() -> eframe::Result<()> {
             "--zoom" => zoom = args.next().and_then(|z| z.parse().ok()),
             "--text-pane" => text_pane = args.next(),
             "--select" => select = args.next(),
+            "--hover" => {
+                hover = args.next().and_then(|v| {
+                    let (x, y) = v.split_once(',')?;
+                    Some(egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
+                })
+            }
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -132,6 +139,7 @@ fn main() -> eframe::Result<()> {
             }
         }
         app.start_zoom = zoom;
+        app.hover_at = hover;
         if let Some(text) = &find {
             app.open_find(text);
         }

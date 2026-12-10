@@ -433,6 +433,78 @@ pub fn minimap(dark: bool) -> (Color32, Color32, Color32, Color32) {
     }
 }
 
+/// The glass the side cards are made of: the panel's colour, let through a little so what lies
+/// under a card shows as a soft shape.
+pub fn glass_fill(dark: bool) -> Color32 {
+    let c = panel_fill(dark);
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), if dark { 180 } else { 194 })
+}
+
+/// The thin light line around a pane of glass.
+pub fn glass_rim(dark: bool) -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 30 } else { 215 })
+}
+
+/// The light that falls on the top of a glass card and fades out below it (0 to 255).
+pub fn glass_sheen(dark: bool) -> u8 {
+    if dark {
+        14
+    } else {
+        70
+    }
+}
+
+/// The resting fill of a shape's tile in the sidebar: a breath of the accent, see-through like
+/// the card it sits on.
+pub fn tile_fill(dark: bool) -> Color32 {
+    let a = accent();
+    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), if dark { 18 } else { 11 })
+}
+
+/// What a card's glass lies on, under the softened shapes.
+pub fn glass_ground(dark: bool) -> Color32 {
+    canvas_fill(dark)
+}
+
+/// How far (in points) the shapes under a glass card are smeared, and in how many faint copies.
+pub const GLASS_BLUR: f32 = 11.0;
+pub const GLASS_COPIES: usize = 36;
+
+/// How strongly one of those copies is drawn. Dark glass lets less through: shapes are mostly
+/// bright, and the words on the card are light too.
+pub fn glass_copy(dark: bool) -> f32 {
+    if dark {
+        0.026
+    } else {
+        0.048
+    }
+}
+
+/// How much of a shape under glass is left once all its copies lie on each other (0 to 1).
+#[cfg(test)]
+fn glass_shows(dark: bool) -> f32 {
+    1.0 - (1.0 - glass_copy(dark)).powi(GLASS_COPIES as i32)
+}
+
+/// A button or a row under the pointer, as a pane of glass: its see-through fill, the rim around
+/// it, and the bright line along its top.
+pub fn glass_hover(dark: bool) -> (Color32, Color32, Color32) {
+    let glass = |c: Color32, a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
+    if dark {
+        let light = if catppuccin() { flavour(true).text } else { Color32::WHITE };
+        (glass(mix(light, accent(), 0.25), 30), glass(light, 46), glass(Color32::WHITE, 96))
+    } else {
+        let tint = if catppuccin() { flavour(false).mauve } else { STRONG };
+        (glass(tint, 24), glass(tint, 46), glass(Color32::WHITE, 235))
+    }
+}
+
+/// `top` laid over `under`, as one solid colour.
+pub fn over(top: Color32, under: Color32) -> Color32 {
+    let [r, g, b, a] = top.to_srgba_unmultiplied();
+    mix(under, Color32::from_rgb(r, g, b), a as f32 / 255.0)
+}
+
 /// The shadow under a floating card.
 pub fn card_shadow(dark: bool) -> egui::Shadow {
     let color = if dark {
@@ -514,6 +586,29 @@ mod tests {
                 assert!(contrast(on_accent(dark), accent()) > 4.4, "{look:?} tick");
                 let (fill, _, words) = toast(dark);
                 assert!(contrast(words, fill) > 4.5, "{look:?} toast");
+            }
+        }
+        set_look(Look::Soft);
+        set_dark(false);
+    }
+
+    /// Words on a glass card stay readable, whatever lies under the glass: a shape in a strong
+    /// colour, a dark outline, or white.
+    #[test]
+    fn words_read_on_glass() {
+        for look in Look::ALL {
+            set_look(look);
+            for dark in [false, true] {
+                set_dark(dark);
+                for under in [rgb(0x7dd3fc), rgb(0x334155), rgb(0xfef9c3), Color32::WHITE, glass_ground(dark)] {
+                    // The glass lies on the softened shapes, which never cover their ground fully.
+                    let soft = mix(glass_ground(dark), under, glass_shows(dark));
+                    let ground = over(glass_fill(dark), soft);
+                    assert!(contrast(ink(dark), ground) > 4.5, "{look:?} {dark} ink on glass over {under:?}");
+                    assert!(contrast(muted(dark), ground) > 3.0, "{look:?} {dark} muted on glass over {under:?}");
+                    let lit = over(glass_hover(dark).0, ground);
+                    assert!(contrast(ink(dark), lit) > 4.0, "{look:?} {dark} ink on a lit button over {under:?}");
+                }
             }
         }
         set_look(Look::Soft);

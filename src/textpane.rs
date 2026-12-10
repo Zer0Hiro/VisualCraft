@@ -384,7 +384,8 @@ fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill);
+        let (fill, rim, _) = theme::glass_hover(dark);
+        p.rect(rect, CornerRadius::same(6), fill, Stroke::new(1.0, rim), StrokeKind::Inside);
     }
     let w = Stroke::new(1.5, icon_ink(dark));
     let c = rect.center();
@@ -394,7 +395,7 @@ fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response {
             let back = Rect::from_min_size(c + vec2(-6.0, -6.5), vec2(8.5, 10.0));
             let front = Rect::from_min_size(c + vec2(-2.5, -3.0), vec2(8.5, 10.0));
             p.rect_stroke(back, CornerRadius::same(2), w, StrokeKind::Middle);
-            let under = if resp.hovered() { ui.visuals().widgets.hovered.weak_bg_fill } else { panel_fill(dark) };
+            let under = if resp.hovered() { theme::over(theme::glass_hover(dark).0, panel_fill(dark)) } else { panel_fill(dark) };
             p.rect(front, CornerRadius::same(2), under, w, StrokeKind::Middle);
         }
         Glyph::Close => {

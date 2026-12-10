@@ -537,7 +537,48 @@ impl View {
     }
 }
 
-pub fn paint(painter: &Painter, items: &[Item], view: &View) {
+/// Paints what lies under a pane of glass at `area` (on the screen): the shapes that reach into
+/// it, without their words, smeared `spread` points to every side so that only a soft outline of
+/// each is left. There is no real blur to be had, so the shapes are drawn many times, faintly, a
+/// little apart: `copies` times, each drawn at `strength`.
+pub fn paint_soft(painter: &Painter, items: &[Item], view: &View, area: Rect, spread: f32, copies: usize, strength: f32) {
+    let reach = area.expand(spread + 2.0);
+    // Filled shapes are smeared without their outlines, which would show as stripes; lines that
+    // enclose nothing are drawn once, wide and faint.
+    let (mut bodies, mut lines) = (Vec::new(), Vec::new());
+    for it in items {
+        let Item::Poly { pts, closed, fill, stroke } = it else { continue };
+        if !reach.intersects(Rect::from_points(&pts.iter().map(|p| view.to_screen(*p)).collect::<Vec<_>>())) {
+            continue;
+        }
+        match (fill, stroke) {
+            (Some(f), _) if *closed && f.a() > 0 => bodies.push(Item::Poly { pts: pts.clone(), closed: true, fill: Some(*f), stroke: None }),
+            (_, Some((w, c, _))) => {
+                // A wide faint line with a narrower one inside it: darkest along the middle.
+                for (width, strength) in [(1.3, 0.09), (0.6, 0.12)] {
+                    let wide = (w * view.zoom).max(spread * width) / view.zoom;
+                    lines.push(Item::Poly { pts: pts.clone(), closed: *closed, fill: None, stroke: Some((wide, c.gamma_multiply(strength), Dash::Solid)) });
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut soft = painter.with_clip_rect(area);
+    paint(&soft, &lines, view);
+    if bodies.is_empty() {
+        return;
+    }
+    soft.multiply_opacity(strength);
+    // Copies spread evenly over a disc, each turned by the golden angle from the last, so no two
+    // of them line up and the edge of a shape fades out smoothly.
+    for i in 0..copies {
+        let radius = spread * ((i as f32 + 0.5) / copies as f32).sqrt();
+        let a = i as f32 * 2.399_963;
+        paint(&soft, &bodies, &View { pan: view.pan + vec2(a.cos(), a.sin()) * radius, ..*view });
+    }
+}
+
+pub fn paint<'a>(painter: &Painter, items: impl IntoIterator<Item = &'a Item>, view: &View) {
     let z = view.zoom;
     for it in items {
         match it {

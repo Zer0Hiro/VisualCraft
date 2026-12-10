@@ -155,6 +155,8 @@ pub struct App {
     new_diagram: Option<NewDiagram>,
     rename_diagram: Option<(usize, String)>,
     pub dark: bool,
+    /// Settings > Appearance > Style: which palette the interface wears.
+    pub look: theme::Look,
     show_props: bool,
     /// The diagrams sidebar on the left and the properties panel on the right can be hidden.
     hide_left: bool,
@@ -211,7 +213,7 @@ pub struct App {
     /// `--zoom`: the zoom a screenshot is taken at, instead of fitting the diagram.
     pub start_zoom: Option<f32>,
     /// The mode and motion the style was last built for.
-    style_applied: Option<(bool, bool)>,
+    style_applied: Option<(bool, bool, theme::Look)>,
     file_window: Option<FileWindow>,
     /// Set when the window should close at the next frame (after a save on quit).
     close_now: bool,
@@ -275,6 +277,7 @@ impl App {
             new_diagram: None,
             rename_diagram: None,
             dark: false,
+            look: theme::Look::Soft,
             show_props: false,
             hide_left: false,
             hide_right: false,
@@ -364,6 +367,7 @@ impl App {
     fn current_prefs(&self) -> Prefs {
         Prefs {
             dark: self.dark,
+            look: self.look,
             system_theme: self.system_theme,
             ui_scale: self.ui_scale,
             show_grid: self.show_grid,
@@ -395,6 +399,7 @@ impl App {
         (self.text.open, self.text.lang) = (p.text_pane, p.text_lang);
         self.text.set_width(p.text_pane_width);
         self.keys = p.shortcuts;
+        self.look = p.look;
         // A size or grid from a newer or edited file falls back to a sensible one.
         if !(0.5..=3.0).contains(&self.ui_scale) {
             self.ui_scale = 1.0;
@@ -424,6 +429,13 @@ impl App {
                         if !system {
                             self.dark = dark;
                         }
+                    }
+                }
+            });
+            row(ui, "Style", &mut |ui| {
+                for look in theme::Look::ALL.into_iter().rev() {
+                    if ui.add(egui::Button::selectable(self.look == look, look.label())).clicked() {
+                        self.look = look;
                     }
                 }
             });
@@ -1461,7 +1473,8 @@ impl App {
         }
         self.autosave(&ctx);
         theme::set_dark(self.dark);
-        let look = (self.dark, self.motion());
+        theme::set_look(self.look);
+        let look = (self.dark, self.motion(), self.look);
         if self.style_applied != Some(look) {
             apply_style(&ctx, self.dark, self.motion());
             self.style_applied = Some(look);
@@ -2970,15 +2983,15 @@ impl App {
         let mut dismiss = false;
         egui::Area::new(egui::Id::unique("toast")).fade_in(false).pivot(Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(14.0, -14.0)).show(ui.ctx(), |ui| {
             ui.set_opacity(fade);
-            let (fill, chip) = if dark { (Color32::from_rgb(38, 43, 53), Color32::from_rgb(62, 68, 82)) } else { (Color32::from_rgb(24, 29, 39), Color32::from_rgb(55, 62, 76)) };
+            let (fill, chip, words) = theme::toast(dark);
             egui::Frame::new().fill(fill).corner_radius(8).inner_margin(egui::Margin { left: 14, right: 8, top: 7, bottom: 7 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     ui.scope(|ui| {
                         ui.set_max_width((canvas.width() - 150.0).clamp(80.0, 560.0));
-                        ui.add(egui::Label::new(RichText::new(&self.status).size(13.5).color(Color32::WHITE)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&self.status).size(13.5).color(words)).truncate());
                     });
-                    dismiss = ui.add(egui::Button::new(RichText::new("Dismiss").size(13.0).color(Color32::WHITE)).fill(chip).stroke(Stroke::NONE)).clicked();
+                    dismiss = ui.add(egui::Button::new(RichText::new("Dismiss").size(13.0).color(words)).fill(chip).stroke(Stroke::NONE)).clicked();
                 });
             });
         });
@@ -3917,7 +3930,7 @@ fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
         p.rect_filled(b, CornerRadius::same(4), accent());
         let tick = vec![b.left_top() + vec2(4.0, 8.3), b.left_top() + vec2(6.9, 11.2), b.left_top() + vec2(12.0, 5.2)];
         // The bright accent of the dark mode wants a dark tick.
-        p.add(egui::Shape::line(tick, Stroke::new(1.7, if dark { Color32::from_rgb(10, 16, 28) } else { Color32::WHITE })));
+        p.add(egui::Shape::line(tick, Stroke::new(1.7, theme::on_accent(dark))));
     } else {
         let line = if resp.hovered() { muted(dark) } else { ui.visuals().widgets.hovered.bg_stroke.color };
         p.rect(b, CornerRadius::same(4), ui.visuals().text_edit_bg_color(), Stroke::new(1.0, line), StrokeKind::Inside);
@@ -4042,7 +4055,7 @@ fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
     // Chosen things get a soft fill and words in the accent; a focused field an accent outline.
     visuals.selection.bg_fill = row_fill(dark);
     visuals.selection.stroke = Stroke::new(1.0, accent());
-    visuals.hyperlink_color = accent();
+    visuals.hyperlink_color = theme::link();
     let r = CornerRadius::same(theme::RADIUS);
     visuals.widgets.noninteractive.corner_radius = r;
     visuals.widgets.inactive.corner_radius = r;
@@ -4052,13 +4065,7 @@ fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
     visuals.window_corner_radius = CornerRadius::same(10);
     visuals.menu_corner_radius = CornerRadius::same(8);
     // Buttons and fields are outlined: the panel's fill with a hairline border, a light grey on hover.
-    let (hover, field, edge) = if dark {
-        (Color32::from_rgb(34, 38, 47), Color32::from_rgb(15, 17, 21), Color32::from_rgb(70, 77, 91))
-    } else {
-        (Color32::from_rgb(243, 244, 246), Color32::WHITE, Color32::from_rgb(209, 213, 219))
-    };
-    // Hovering leans a little towards the accent.
-    let hover = theme::mix(hover, accent(), if dark { 0.10 } else { 0.07 });
+    let (hover, field, edge) = (theme::hover_fill(dark), theme::field_fill(dark), theme::edge(dark));
     visuals.panel_fill = panel;
     visuals.window_fill = panel;
     visuals.window_stroke = Stroke::new(1.0, line);
@@ -4067,7 +4074,7 @@ fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
     visuals.faint_bg_color = hover;
     visuals.weak_text_color = Some(muted(dark));
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
-    visuals.widgets.noninteractive.fg_stroke.color = if dark { Color32::from_rgb(214, 218, 226) } else { Color32::from_rgb(31, 41, 55) };
+    visuals.widgets.noninteractive.fg_stroke.color = theme::body_ink(dark);
     visuals.widgets.inactive.fg_stroke.color = text;
     visuals.widgets.hovered.fg_stroke.color = text;
     visuals.widgets.active.fg_stroke.color = text;
@@ -4398,6 +4405,8 @@ fn config_dir() -> Option<PathBuf> {
 #[serde(default)]
 struct Prefs {
     dark: bool,
+    /// Soft or Catppuccin.
+    look: theme::Look,
     /// Follow the system's light or dark theme (overrides `dark`).
     system_theme: bool,
     /// Interface size: 1.0 is 100 %.
@@ -4436,6 +4445,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             dark: false,
+            look: theme::Look::Soft,
             system_theme: false,
             ui_scale: 1.0,
             show_grid: false,

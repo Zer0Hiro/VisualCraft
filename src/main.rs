@@ -39,6 +39,7 @@ fn main() -> eframe::Result<()> {
     let mut open = None;
     let mut diagram: Option<String> = None;
     let mut dark = false;
+    let mut look: Option<theme::Look> = None;
     let mut find: Option<String> = None;
     let mut shortcuts = false;
     let mut pdf_out: Option<PathBuf> = None;
@@ -53,6 +54,10 @@ fn main() -> eframe::Result<()> {
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
+            "--theme" => match args.next().as_deref().and_then(theme::Look::named) {
+                Some(l) => look = Some(l),
+                None => eprintln!("--theme takes soft or catppuccin."),
+            },
             "--find" => find = args.next(),
             "--shortcuts" => shortcuts = true,
             "--pdf" => pdf_out = args.next().map(PathBuf::from),
@@ -66,7 +71,7 @@ fn main() -> eframe::Result<()> {
             "--text-pane" => text_pane = args.next(),
             "--select" => select = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--shortcuts] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme soft|catppuccin] [--find TEXT] [--shortcuts] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -110,6 +115,9 @@ fn main() -> eframe::Result<()> {
         let mut app = app::App::new(screenshot, open);
         if dark {
             app.dark = true;
+        }
+        if let Some(look) = look {
+            app.look = look;
         }
         if let Some(name) = &diagram {
             if !app.show_diagram(name) {

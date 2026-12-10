@@ -22,7 +22,7 @@ One small app. No Java, no account, no internet needed.
 
 <br>
 
-![VisualCraft showing a class diagram](docs/screenshots/class-diagram.png)
+![VisualCraft with the Catppuccin theme, showing a class diagram](docs/screenshots/catppuccin.png)
 
 </div>
 
@@ -36,16 +36,18 @@ One small app. No Java, no account, no internet needed.
 - **Live text editor** (`Ctrl T`): write Mermaid or PlantUML beside the canvas and watch the diagram follow.
 - **Minimap** for big diagrams, undo and redo, copy and paste, autosave.
 - **From code and back**: draw a class diagram from Java, Python or TypeScript, or turn one into starter code. Open a `.sql` file to get an ER diagram.
-- **Soft, colourful look** in light and dark, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
+- **Two styles, light and dark**: the soft, colourful default or [Catppuccin](https://catppuccin.com) (Latte and Mocha), picked in Settings, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
 - **Works offline**: your diagrams are plain files on your computer.
 
 ## 📸 Screenshots
 
-| Activity diagram | Sequence diagram |
+| Class diagram | Activity diagram |
 | :---: | :---: |
-| ![Activity diagram](docs/screenshots/activity-diagram.png) | ![Sequence diagram](docs/screenshots/sequence-diagram.png) |
-| **Use case diagram** | **Dark mode** |
-| ![Use case diagram](docs/screenshots/use-case-diagram.png) | ![Dark mode](docs/screenshots/dark-mode.png) |
+| ![Class diagram](docs/screenshots/class-diagram.png) | ![Activity diagram](docs/screenshots/activity-diagram.png) |
+| **Sequence diagram** | **Use case diagram** |
+| ![Sequence diagram](docs/screenshots/sequence-diagram.png) | ![Use case diagram](docs/screenshots/use-case-diagram.png) |
+
+<p align="center"><b>Soft style, dark</b><br><img src="docs/screenshots/dark-mode.png" alt="Soft style, dark" width="49%"></p>
 
 ## 📥 Install
 

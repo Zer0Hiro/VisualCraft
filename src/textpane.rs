@@ -365,7 +365,7 @@ fn segmented(ui: &mut egui::Ui, lang: &mut Lang) {
         }
         let chosen = *lang == l;
         if chosen {
-            ui.painter().rect(cell, CornerRadius::same(5), panel_fill(dark), Stroke::new(1.0, if dark { Color32::from_rgb(70, 77, 91) } else { Color32::from_rgb(209, 213, 219) }), StrokeKind::Inside);
+            ui.painter().rect(cell, CornerRadius::same(5), panel_fill(dark), Stroke::new(1.0, crate::theme::edge(dark)), StrokeKind::Inside);
         }
         let colour = if chosen { ink(dark) } else if resp.hovered() { icon_ink(dark) } else { muted(dark) };
         ui.painter().galley_with_override_text_color(cell.center() - galley.size() / 2.0, galley, colour);
@@ -408,11 +408,7 @@ fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response {
 // ----- colours ------------------------------------------------------------------
 
 fn error_ink(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(248, 113, 113)
-    } else {
-        Color32::from_rgb(220, 38, 38)
-    }
+    crate::theme::danger(dark)
 }
 
 fn keyword_ink(dark: bool) -> Color32 {

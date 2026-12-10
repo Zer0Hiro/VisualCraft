@@ -139,11 +139,8 @@ impl Minimap {
         let Some(map) = self.shown else { return };
         let panel = map.area.expand(PAD);
         let radius = CornerRadius::same(RADIUS);
-        let (fill, border, ink, shade) = if dark {
-            (Color32::from_rgba_unmultiplied(27, 31, 39, 232), Color32::from_rgb(58, 64, 77), Color32::from_rgb(148, 163, 184), 120)
-        } else {
-            (Color32::from_rgba_unmultiplied(255, 255, 255, 228), Color32::from_rgb(214, 218, 225), Color32::from_rgb(71, 85, 105), 34)
-        };
+        let (fill, border, ink, paper) = crate::theme::minimap(dark);
+        let shade = if dark { 120 } else { 34 };
         let shadow = egui::epaint::Shadow { offset: [0, 5], blur: 18, spread: 0, color: Color32::from_black_alpha(shade) };
         painter.add(shadow.as_shape(panel, radius));
         painter.rect(panel, radius, fill, Stroke::new(1.0, border), StrokeKind::Inside);
@@ -161,7 +158,6 @@ impl Minimap {
             }
         }
         let outline = Stroke::new(if detailed { 0.75 } else { 0.0 }, ink.gamma_multiply(0.75));
-        let paper = if dark { Color32::from_rgb(51, 60, 77) } else { Color32::from_rgb(226, 232, 240) };
         let mut kinds: HashMap<&str, Color32> = HashMap::new();
         for n in &diagram.nodes {
             let r = map.rect_to_map(n.rect());

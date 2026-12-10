@@ -153,6 +153,14 @@ pub struct App {
     capture: Option<(Capture, u32)>,
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
     hide_selection: bool,
+    /// Shapes being moved or resized catch on the edges, centres and gaps of those around them.
+    align_guides: bool,
+    /// What lines up right now, drawn while dragging.
+    guides: crate::guides::Marks,
+    show_minimap: bool,
+    minimap: crate::minimap::Minimap,
+    /// `--zoom`: the zoom a screenshot is taken at, instead of fitting the diagram.
+    pub start_zoom: Option<f32>,
     style_applied: Option<bool>,
     file_window: Option<FileWindow>,
     /// Set when the window should close at the next frame (after a save on quit).
@@ -237,6 +245,11 @@ impl App {
             capture: None,
             captured: Arc::new(Mutex::new(None)),
             hide_selection: false,
+            align_guides: true,
+            guides: Default::default(),
+            show_minimap: true,
+            minimap: Default::default(),
+            start_zoom: None,
             style_applied: None,
             file_window: None,
             close_now: false,
@@ -300,6 +313,8 @@ impl App {
             reopen_last: self.reopen_last,
             autosave_minutes: self.autosave_minutes,
             check_updates: self.check_updates,
+            align_guides: self.align_guides,
+            minimap: self.show_minimap,
         }
     }
 
@@ -307,6 +322,7 @@ impl App {
         (self.dark, self.system_theme, self.ui_scale, self.show_grid, self.snap, self.grid) = (p.dark, p.system_theme, p.ui_scale, p.show_grid, p.snap, p.grid);
         (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
         (self.hide_left, self.hide_right, self.check_updates) = (p.hide_left, p.hide_right, p.check_updates);
+        (self.align_guides, self.show_minimap) = (p.align_guides, p.minimap);
         // A size or grid from a newer or edited file falls back to a sensible one.
         if !(0.5..=3.0).contains(&self.ui_scale) {
             self.ui_scale = 1.0;
@@ -351,6 +367,8 @@ impl App {
             section(ui, "Canvas");
             check(ui, &mut self.show_grid, "Show grid");
             check(ui, &mut self.snap, "Snap to grid");
+            check(ui, &mut self.align_guides, "Alignment guides").on_hover_text("Shapes you move or resize catch on the edges, centres and equal gaps of the shapes around them. Hold Alt to move freely.");
+            check(ui, &mut self.show_minimap, "Minimap").on_hover_text(MINIMAP_TIP);
             row(ui, "Grid size", &mut |ui| {
                 egui::ComboBox::from_id_salt("grid-size").selected_text(format!("{}", self.grid)).width(90.0).icon(chevron).show_ui(ui, |ui| {
                     for g in GRID_SIZES {
@@ -1396,6 +1414,8 @@ impl App {
                 ui.separator();
                 check(ui, &mut self.show_grid, "Show grid");
                 check(ui, &mut self.snap, "Snap to grid");
+                check(ui, &mut self.align_guides, "Alignment guides").on_hover_text("Shapes you move or resize catch on the edges, centres and equal gaps of the shapes around them. Hold Alt to move freely.");
+                check(ui, &mut self.show_minimap, "Minimap").on_hover_text(MINIMAP_TIP);
                 toggle_shown(ui, &mut self.hide_left, "Show sidebar", "Ctrl B");
                 toggle_shown(ui, &mut self.hide_right, "Show properties panel", "Ctrl Alt B");
                 check(ui, &mut self.show_props, "Always show properties");
@@ -2479,6 +2499,10 @@ impl App {
         if !self.views.contains_key(&id) || resized {
             self.fit_view();
             self.auto_fit = Some((id, rect.size()));
+            if let Some(zoom) = self.start_zoom {
+                self.zoom_to(zoom, None);
+                self.auto_fit = Some((id, rect.size()));
+            }
         }
 
         // Zoom and pan with the wheel or trackpad.
@@ -2525,11 +2549,16 @@ impl App {
         render::paint(&painter, &items, &self.view());
 
         let on_badge = !self.hide_selection && self.link_badges(ui, &painter);
-        if !on_badge {
+        let on_minimap = self.minimap_input(ui);
+        if !on_badge && !on_minimap {
             self.canvas_input(ui, &resp);
         }
         if !self.hide_selection {
             self.paint_overlay(ui, &painter, &resp);
+            crate::guides::paint(&painter, &self.view(), &self.guides);
+            if let Some(d) = self.diagram() {
+                self.minimap.paint(&painter, rect, &self.view(), d, &self.cat, self.dark);
+            }
         }
         self.inline_editor(ui);
         self.details_tooltip(&resp);
@@ -2580,6 +2609,29 @@ impl App {
         }
     }
 
+    /// The minimap's clicks and drags; true while the pointer is on it.
+    fn minimap_input(&mut self, ui: &egui::Ui) -> bool {
+        let bounds = self.diagram().and_then(|d| d.bounds()).filter(|_| self.show_minimap && !self.hide_selection && matches!(self.drag, Drag::None));
+        let out = self.minimap.interact(ui, self.canvas_rect, &self.view(), bounds);
+        if let Some(centre) = out.centre {
+            let (_, zoom) = self.view_state();
+            self.set_view_state(crate::minimap::pan_to(centre, self.canvas_rect.size(), zoom), zoom);
+        }
+        out.over
+    }
+
+    /// The shapes on screen that a drag can line up with: all but those being dragged.
+    fn guide_others(&self, moving: &[u64]) -> Vec<Rect> {
+        let seen = crate::minimap::visible(self.canvas_rect, &self.view());
+        let Some(d) = self.diagram() else { return vec![] };
+        d.nodes.iter().filter(|n| !moving.contains(&n.id)).map(|n| n.rect()).filter(|r| r.intersects(seen)).collect()
+    }
+
+    /// Whether a drag catches on guides now, and how near (diagram units) it has to come.
+    fn guide_reach(&self, ui: &egui::Ui) -> Option<f32> {
+        (self.align_guides && !ui.input(|i| i.modifiers.alt)).then(|| crate::guides::THRESHOLD_PX / self.view().zoom)
+    }
+
     fn paint_grid(&self, painter: &egui::Painter, rect: Rect) {
         if !self.show_grid || self.hide_selection {
             return;
@@ -2620,6 +2672,9 @@ impl App {
             }
         }
 
+        if !resp.dragged() {
+            self.guides = Default::default();
+        }
         if resp.drag_started() {
             let Some(p) = dpos else { return };
             if middle || space || resp.dragged_by(PointerButton::Secondary) {
@@ -2680,13 +2735,23 @@ impl App {
                 Drag::Move { start, orig } => {
                     if let Some(p) = dpos {
                         let mut off = p - *start;
-                        if self.snap {
-                            if let Some((_, r)) = orig.first() {
-                                off.x = model::snap(r[0] + off.x, self.grid) - r[0];
-                                off.y = model::snap(r[1] + off.y, self.grid) - r[1];
+                        let orig = orig.clone();
+                        // Guides come first; an axis with nothing to catch on keeps to the grid.
+                        let ids: Vec<u64> = orig.iter().map(|(id, _)| *id).collect();
+                        let bounds = orig.iter().map(|(_, r)| Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3]))).reduce(|a, b| a.union(b));
+                        let reach = self.guide_reach(ui).zip(bounds);
+                        let others = if reach.is_some() { self.guide_others(&ids) } else { vec![] };
+                        let caught = reach.map_or([None, None], |(reach, b)| crate::guides::snap_move(b.translate(off), &others, reach));
+                        if let Some((_, r)) = orig.first() {
+                            for (axis, caught) in caught.into_iter().enumerate() {
+                                match caught {
+                                    Some(d) => off[axis] += d,
+                                    None if self.snap => off[axis] = model::snap(r[axis] + off[axis], self.grid) - r[axis],
+                                    None => {}
+                                }
                             }
                         }
-                        let orig = orig.clone();
+                        self.guides = reach.map(|(_, b)| crate::guides::marks(b.translate(off), &others, None)).unwrap_or_default();
                         if let Some(d) = self.diagram_mut() {
                             for (id, r) in orig {
                                 if let Some(n) = d.node_mut(id) {
@@ -2699,20 +2764,38 @@ impl App {
                 Drag::Resize { id, handle, orig } => {
                     if let Some(p) = dpos {
                         let (id, handle, orig) = (*id, *handle, *orig);
-                        let p = if self.snap { model::snap_pos(p, self.grid) } else { p };
-                        let mut r = orig;
-                        if [0, 3, 5].contains(&handle) {
-                            r.min.x = p.x.min(r.max.x - 6.0);
+                        // The edges this handle moves: left, right, top, bottom.
+                        let edges = [[0, 3, 5].contains(&handle), [2, 4, 7].contains(&handle), [0, 1, 2].contains(&handle), [5, 6, 7].contains(&handle)];
+                        let stretch = |p: Pos2| {
+                            let mut r = orig;
+                            if edges[0] {
+                                r.min.x = p.x.min(r.max.x - 6.0);
+                            }
+                            if edges[1] {
+                                r.max.x = p.x.max(r.min.x + 6.0);
+                            }
+                            if edges[2] {
+                                r.min.y = p.y.min(r.max.y - 6.0);
+                            }
+                            if edges[3] {
+                                r.max.y = p.y.max(r.min.y + 6.0);
+                            }
+                            r
+                        };
+                        // As when moving: guides first, then the grid.
+                        let reach = self.guide_reach(ui);
+                        let others = if reach.is_some() { self.guide_others(&[id]) } else { vec![] };
+                        let caught = reach.map_or([None, None], |reach| crate::guides::snap_resize(stretch(p), edges, &others, reach));
+                        let mut p = p;
+                        for (axis, caught) in caught.into_iter().enumerate() {
+                            match caught {
+                                Some(d) => p[axis] += d,
+                                None if self.snap => p[axis] = model::snap_pos(p, self.grid)[axis],
+                                None => {}
+                            }
                         }
-                        if [2, 4, 7].contains(&handle) {
-                            r.max.x = p.x.max(r.min.x + 6.0);
-                        }
-                        if [0, 1, 2].contains(&handle) {
-                            r.min.y = p.y.min(r.max.y - 6.0);
-                        }
-                        if [5, 6, 7].contains(&handle) {
-                            r.max.y = p.y.max(r.min.y + 6.0);
-                        }
+                        let r = stretch(p);
+                        self.guides = reach.map(|_| crate::guides::marks(r, &others, Some(edges))).unwrap_or_default();
                         self.update_node(id, |n| n.set_rect(r));
                     }
                 }
@@ -3763,6 +3846,10 @@ struct Prefs {
     autosave_minutes: u32,
     /// Look for a newer release on GitHub at start.
     check_updates: bool,
+    /// Shapes catch on each other's edges, centres and gaps while dragged.
+    align_guides: bool,
+    /// The overview in the canvas corner.
+    minimap: bool,
 }
 
 impl Default for Prefs {
@@ -3782,9 +3869,13 @@ impl Default for Prefs {
             reopen_last: false,
             autosave_minutes: 0,
             check_updates: true,
+            align_guides: true,
+            minimap: true,
         }
     }
 }
+
+const MINIMAP_TIP: &str = "An overview in the canvas corner while part of the diagram is out of view. Click it or drag its frame to go there.";
 
 /// Interface sizes offered in Settings: the reference steps 1, 1.25, 1.5, 1.75 and 2, plus a few
 /// smaller and in-between sizes.

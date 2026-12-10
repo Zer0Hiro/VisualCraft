@@ -96,6 +96,10 @@ enum Picked {
     /// Write the whole project there as a VPP project.
     Vpp,
     Png,
+    /// Open this source file or folder as a class diagram.
+    Code,
+    /// Write the current class diagram as starter code into this folder.
+    WriteCode(interop::code::Lang),
 }
 
 /// A file window running on its own thread, so the app keeps drawing while it is open.
@@ -531,7 +535,7 @@ impl App {
             Pending::Open(None) => {
                 self.ask_file(Picked::Open, || {
                     let mut dialog = rfd::FileDialog::new().add_filter("Diagrams", &interop::Format::all_open_extensions());
-                    for f in [interop::Format::VisualCraft, interop::Format::Vpp, interop::Format::Mermaid, interop::Format::PlantUml, interop::Format::DrawIo, interop::Format::Xmi, interop::Format::Dot] {
+                    for f in [interop::Format::VisualCraft, interop::Format::Vpp, interop::Format::Mermaid, interop::Format::PlantUml, interop::Format::DrawIo, interop::Format::Xmi, interop::Format::Dot, interop::Format::Sql] {
                         dialog = dialog.add_filter(f.label(), f.extensions());
                     }
                     dialog.add_filter("All files", &["*"]).pick_file()
@@ -608,6 +612,8 @@ impl App {
                     Err(e) => format!("Couldn't export: {e}"),
                 }
             }
+            Picked::Code => self.request(Pending::Open(Some(path))),
+            Picked::WriteCode(lang) => self.write_code(lang, &path),
             Picked::Png => {
                 self.fit_view();
                 self.hide_selection = true;
@@ -741,6 +747,15 @@ impl App {
         };
         let (label, exts) = (format.label(), format.extensions());
         self.ask_file(Picked::Write(text), move || rfd::FileDialog::new().add_filter(label, exts).set_file_name(format!("{name}.{ext}")).save_file());
+    }
+
+    /// Write the current class diagram as Java, Python or TypeScript files into `dir`.
+    fn write_code(&mut self, lang: interop::code::Lang, dir: &std::path::Path) {
+        let Some(d) = self.diagram() else { return };
+        self.status = match interop::code::export(d, &self.cat, lang).and_then(|files| interop::code::write_files(dir, &files)) {
+            Ok(n) => format!("Wrote {n} {} file(s) to {}", lang.label(), dir.display()),
+            Err(e) => format!("Couldn't export code: {e}"),
+        };
     }
 
     fn export_png(&mut self) {
@@ -1500,10 +1515,21 @@ impl App {
             self.request(Pending::New);
             ui.close();
         }
-        if ui.add(egui::Button::new("Open… (also .vpp, Mermaid, PlantUML, draw.io, XMI, DOT)").shortcut_text("Ctrl+O")).clicked() {
+        if ui.add(egui::Button::new("Open… (also .vpp, Mermaid, PlantUML, draw.io, XMI, DOT, SQL)").shortcut_text("Ctrl+O")).clicked() {
             self.request(Pending::Open(None));
             ui.close();
         }
+        ui.menu_button("Import from code…", |ui| {
+            let exts: Vec<&str> = interop::code::Lang::ALL.iter().flat_map(|l| l.extensions().iter().copied()).collect();
+            if ui.button("Source file (Java, Python, TypeScript)…").clicked() {
+                self.ask_file(Picked::Code, move || rfd::FileDialog::new().add_filter("Source code", &exts).pick_file());
+                ui.close();
+            }
+            if ui.button("Folder (read recursively)…").clicked() {
+                self.ask_file(Picked::Code, || rfd::FileDialog::new().pick_folder());
+                ui.close();
+            }
+        });
         ui.menu_button("Open recent", |ui| {
             if self.recent.is_empty() {
                 ui.label("Nothing yet");
@@ -1526,6 +1552,14 @@ impl App {
         }
         ui.separator();
         ui.menu_button("Export", |ui| self.export_menu(ui));
+        ui.menu_button("Export to code…", |ui| {
+            for lang in interop::code::Lang::ALL {
+                if ui.button(format!("{} (one file per class)…", lang.label())).clicked() {
+                    self.ask_file(Picked::WriteCode(lang), || rfd::FileDialog::new().pick_folder());
+                    ui.close();
+                }
+            }
+        });
         ui.separator();
         if ui.button("Quit").clicked() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);

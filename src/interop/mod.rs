@@ -3,10 +3,12 @@
 //!
 //! Text formats carry no positions, so imported shapes are placed with the layered layout.
 
+pub mod code;
 mod dot;
 mod drawio;
 mod mermaid;
 mod plantuml;
+mod sql;
 mod sqlite;
 mod vpp;
 pub mod vpp_write;
@@ -30,6 +32,7 @@ pub enum Format {
     Xmi,
     Dot,
     Vpp,
+    Sql,
 }
 
 impl Format {
@@ -45,6 +48,7 @@ impl Format {
             Format::Xmi => "UML XMI (XML)",
             Format::Dot => "Graphviz DOT",
             Format::Vpp => "VPP project (.vpp)",
+            Format::Sql => "SQL schema (CREATE TABLE)",
         }
     }
 
@@ -57,12 +61,13 @@ impl Format {
             Format::Xmi => &["xmi", "uml", "xml"],
             Format::Dot => &["dot", "gv"],
             Format::Vpp => &["vpp"],
+            Format::Sql => &["sql", "ddl"],
         }
     }
 
     /// Every extension that File > Open understands.
     pub fn all_open_extensions() -> Vec<&'static str> {
-        let mut v: Vec<&str> = [Format::VisualCraft, Format::Vpp, Format::Mermaid, Format::PlantUml, Format::DrawIo, Format::Xmi, Format::Dot]
+        let mut v: Vec<&str> = [Format::VisualCraft, Format::Vpp, Format::Mermaid, Format::PlantUml, Format::DrawIo, Format::Xmi, Format::Dot, Format::Sql]
             .iter()
             .flat_map(|f| f.extensions().iter().copied())
             .collect();
@@ -92,7 +97,7 @@ impl Format {
             return Some(Format::PlantUml);
         }
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        for f in [Format::VisualCraft, Format::Vpp, Format::Mermaid, Format::PlantUml, Format::Dot] {
+        for f in [Format::VisualCraft, Format::Vpp, Format::Mermaid, Format::PlantUml, Format::Dot, Format::Sql] {
             if f.extensions().contains(&ext.as_str()) {
                 return Some(f);
             }
@@ -104,12 +109,19 @@ impl Format {
         if first.starts_with("digraph") || first.starts_with("graph ") || first.starts_with("strict ") {
             return Some(Format::Dot);
         }
+        if t.to_ascii_lowercase().contains("create table") {
+            return Some(Format::Sql);
+        }
         None
     }
 }
 
 /// Open any supported file as a project.
 pub fn import(path: &Path, cat: &Catalog) -> Result<Project, String> {
+    // Source code (a Java, Python or TypeScript file, or a folder of them) becomes a class diagram.
+    if path.is_dir() || code::Lang::of(path).is_some() {
+        return code::import(path, cat);
+    }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported").to_string();
     let format = Format::detect(path, &bytes).ok_or("VisualCraft doesn't recognise this kind of file")?;
@@ -147,6 +159,7 @@ fn parse_text(format: Format, text: &str) -> Result<Vec<Sketch>, String> {
         Format::DrawIo => drawio::import(text),
         Format::Xmi => xmi::import(text),
         Format::Dot => dot::import(text),
+        Format::Sql => sql::import(text),
         Format::VisualCraft | Format::Vpp => Err("not a text format".into()),
     }
 }
@@ -163,7 +176,7 @@ pub fn export(diagrams: &[&Diagram], format: Format, cat: &Catalog) -> Result<St
         Format::DrawIo => drawio::export(diagrams, cat),
         Format::Xmi => xmi::export(diagrams, cat),
         Format::Dot => notes::insert_before(&dot::export(first, cat), "}", &notes::write(first, "//")),
-        Format::VisualCraft | Format::Vpp => return Err(format!("Can't export as {}", format.label())),
+        Format::VisualCraft | Format::Vpp | Format::Sql => return Err(format!("Can't export as {}", format.label())),
     })
 }
 

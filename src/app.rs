@@ -3849,14 +3849,48 @@ const FIND_LIMIT: usize = 300;
 #[derive(Default)]
 struct Find {
     query: String,
-    /// The text `hits` were found for; the search runs again only when the text changes.
-    searched: Option<String>,
+    /// What `hits` were found for; the search runs again only when the text or an option changes.
+    searched: Option<FindQuery>,
     hits: Vec<FindHit>,
     /// How many results there are in all (`hits` stops at FIND_LIMIT).
     total: usize,
     picked: usize,
     /// Scroll the picked result into view (after the arrow keys moved it).
     reveal: bool,
+    /// Match capitals exactly (off: any case, as in the reference app's Find).
+    case: bool,
+    /// Only whole words: the match may not touch another word character on either side.
+    whole: bool,
+}
+
+/// What to look for and how: the text (lower-case unless matching case) and the options.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct FindQuery {
+    text: String,
+    case: bool,
+    whole: bool,
+}
+
+impl FindQuery {
+    fn new(text: &str, case: bool, whole: bool) -> Self {
+        let text = text.trim();
+        FindQuery { text: if case { text.to_string() } else { text.to_lowercase() }, case, whole }
+    }
+    fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+}
+
+impl From<&str> for FindQuery {
+    fn from(text: &str) -> Self {
+        FindQuery::new(text, false, false)
+    }
+}
+
+/// A character that belongs to a word for "Whole words": a letter, a digit or one of `@#$^_,
+/// as the reference app's Find counts them.
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || "`@#$^_".contains(c)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -3888,11 +3922,17 @@ struct FindHit {
     tint: Color32,
 }
 
-/// Where `q` (already lower-case) first appears in `text`, whatever the case, as a byte range of
-/// `text`.
-fn match_range(text: &str, q: &str) -> Option<std::ops::Range<usize>> {
-    if q.is_empty() || text.len() < q.len() {
+/// Where `q` first appears in `text`, as a byte range of `text`: any case unless `q.case`, and
+/// with `q.whole` only where no word character touches it on either side.
+fn match_range(text: &str, q: &FindQuery) -> Option<std::ops::Range<usize>> {
+    if q.text.is_empty() || (q.case && text.len() < q.text.len()) {
         return None;
+    }
+    let whole = |hay: &str, r: &std::ops::Range<usize>| {
+        !q.whole || !(hay[..r.start].chars().next_back().is_some_and(word_char) || hay[r.end..].chars().next().is_some_and(word_char))
+    };
+    if q.case {
+        return text.match_indices(q.text.as_str()).map(|(i, m)| i..i + m.len()).find(|r| whole(text, r));
     }
     // Lower-case copy, remembering which character of `text` every byte came from.
     let mut lower = String::with_capacity(text.len());
@@ -3903,10 +3943,10 @@ fn match_range(text: &str, q: &str) -> Option<std::ops::Range<usize>> {
             from.resize(lower.len(), i);
         }
     }
-    let start = lower.find(q)?;
-    let last = from[start + q.len() - 1];
+    let r = lower.match_indices(q.text.as_str()).map(|(i, m)| i..i + m.len()).find(|r| whole(&lower, r))?;
+    let last = from[r.end - 1];
     let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
-    Some(from[start]..end)
+    Some(from[r.start]..end)
 }
 
 /// How well a name matches: the whole name, its start, the start of a word, or somewhere inside.
@@ -3936,8 +3976,7 @@ fn one_line(text: &str) -> String {
 /// attributes and operations, details, description), connector names and end labels, and diagram
 /// names. Results come grouped by diagram, the diagram with the best match first; with nothing
 /// typed, every diagram is listed. Also returns how many there were before the list was cut.
-fn find_in_project(project: &Project, cat: &Catalog, query: &str) -> (Vec<FindHit>, usize) {
-    let q = query.trim().to_lowercase();
+fn find_in_project(project: &Project, cat: &Catalog, q: &FindQuery) -> (Vec<FindHit>, usize) {
     let mut labels: HashMap<&str, String> = HashMap::new();
     let mut groups: Vec<Vec<FindHit>> = vec![];
     // Diagrams found by their own name are listed together.
@@ -3946,21 +3985,21 @@ fn find_in_project(project: &Project, cat: &Catalog, query: &str) -> (Vec<FindHi
         let kind = cat.diagram(&d.kind);
         let tint = family_colour(kind.map_or("", |k| k.family.as_str())).gamma_multiply(0.15);
         let mut hits: Vec<FindHit> = vec![];
-        let diagram_rank = if q.is_empty() { Some(0) } else { match_range(&d.name, &q).map(|r| name_rank(&d.name, &r)) };
+        let diagram_rank = if q.is_empty() { Some(0) } else { match_range(&d.name, q).map(|r| name_rank(&d.name, &r)) };
         if let Some(rank) = diagram_rank {
             let elem = kind.and_then(|k| k.elements.iter().find(|e| !cat.spec(e).is_edge())).cloned().unwrap_or_default();
             diagrams.push(FindHit { diagram: d.id, target: FindTarget::Diagram, title: one_line(&d.name), kind: kind_sentence(&d.kind), elem, hint: None, rank, heading: None, tint });
         }
         if !q.is_empty() {
             for n in &d.nodes {
-                let Some((rank, hint)) = node_match(n, &q) else { continue };
+                let Some((rank, hint)) = node_match(n, q) else { continue };
                 let kind = labels.entry(n.elem.as_str()).or_insert_with(|| cat.spec(&n.elem).label).clone();
                 let title = if n.name.trim().is_empty() { format!("Unnamed {}", kind.to_lowercase()) } else { one_line(&n.name) };
                 hits.push(FindHit { diagram: d.id, target: FindTarget::Node(n.id), title, kind, elem: n.elem.clone(), hint, rank, heading: None, tint });
             }
             for e in &d.edges {
                 let fields = [(4, "", &e.name), (6, "start label", &e.from_label), (6, "end label", &e.to_label), (6, "description", &e.doc)];
-                let Some((rank, what, text, r)) = fields.iter().find_map(|(rank, what, text)| match_range(text, &q).map(|r| (*rank, *what, *text, r))) else { continue };
+                let Some((rank, what, text, r)) = fields.iter().find_map(|(rank, what, text)| match_range(text, q).map(|r| (*rank, *what, *text, r))) else { continue };
                 let end = |id: u64| d.node(id).map(|n| one_line(&n.name)).filter(|s| !s.is_empty()).unwrap_or_else(|| "?".into());
                 let between = format!("{} to {}", end(e.from), end(e.to));
                 let hint = if what.is_empty() { (String::new(), between.clone()) } else { (what.to_string(), snippet(text, &r)) };
@@ -3988,7 +4027,7 @@ fn find_in_project(project: &Project, cat: &Catalog, query: &str) -> (Vec<FindHi
 }
 
 /// Whether a shape matches, how well, and where when it isn't in the name.
-fn node_match(n: &Node, q: &str) -> Option<(u8, Option<(String, String)>)> {
+fn node_match(n: &Node, q: &FindQuery) -> Option<(u8, Option<(String, String)>)> {
     if let Some(r) = match_range(&n.name, q) {
         return Some((name_rank(&n.name, &r), None));
     }
@@ -4021,7 +4060,7 @@ fn node_match(n: &Node, q: &str) -> Option<(u8, Option<(String, String)>)> {
 }
 
 /// One line of text with the part that matched the search marked in teal.
-fn marked(text: &str, q: &str, size: f32, colour: Color32, dark: bool, max_width: f32) -> egui::text::LayoutJob {
+fn marked(text: &str, q: &FindQuery, size: f32, colour: Color32, dark: bool, max_width: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap = egui::text::TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let plain = egui::TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
@@ -4129,11 +4168,14 @@ impl App {
         let key = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         close |= key(Key::Escape);
         let enter = key(Key::Enter);
+        f.case ^= ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::C));
+        f.whole ^= ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::W));
         let step = key(Key::ArrowDown) as i32 - key(Key::ArrowUp) as i32 + 8 * (key(Key::PageDown) as i32 - key(Key::PageUp) as i32);
 
-        if f.searched.as_deref() != Some(f.query.as_str()) {
-            (f.hits, f.total) = find_in_project(&self.project, &self.cat, &f.query);
-            f.searched = Some(f.query.clone());
+        let q = FindQuery::new(&f.query, f.case, f.whole);
+        if f.searched.as_ref() != Some(&q) {
+            (f.hits, f.total) = find_in_project(&self.project, &self.cat, &q);
+            f.searched = Some(q.clone());
             f.picked = 0;
             f.reveal = true;
         }
@@ -4145,7 +4187,6 @@ impl App {
             open = Some(f.picked);
         }
 
-        let q = f.query.trim().to_lowercase();
         let width = 640.0_f32.min(screen.width() - 32.0);
         let top = screen.top() + (screen.height() * 0.13).clamp(56.0, 120.0);
         let list_height = (screen.bottom() - top - 150.0).clamp(120.0, 456.0);
@@ -4180,9 +4221,9 @@ impl App {
                         .text_color(ink(dark))
                         .frame(egui::Frame::NONE)
                         .margin(Vec2::ZERO)
-                        .desired_width(width - 48.0 - 130.0);
+                        .desired_width(width - 48.0 - 230.0);
                     // Placed by hand: a bare field in a centred row sits a little too high.
-                    let field = ui.allocate_ui_with_layout(vec2(width - 48.0 - 130.0, 54.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    let field = ui.allocate_ui_with_layout(vec2(width - 48.0 - 230.0, 54.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                         ui.add_space(17.0);
                         ui.add(field)
                     });
@@ -4191,7 +4232,23 @@ impl App {
                         field.request_focus();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(18.0);
+                        ui.add_space(14.0);
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        // Search options as small toggles, teal while on.
+                        let chip = |ui: &mut egui::Ui, on: &mut bool, text: &str, tip: &str| {
+                            let colour = if *on { ACCENT } else { muted(dark) };
+                            let b = egui::Button::new(RichText::new(text).size(12.0).color(colour))
+                                .fill(if *on { ACCENT.gamma_multiply(if dark { 0.3 } else { 0.12 }) } else { Color32::TRANSPARENT })
+                                .stroke(Stroke::new(1.0, if *on { ACCENT.gamma_multiply(0.5) } else { hairline(dark) }))
+                                .corner_radius(6)
+                                .min_size(vec2(0.0, 24.0));
+                            if ui.add(b).on_hover_text(tip).clicked() {
+                                *on = !*on;
+                            }
+                        };
+                        chip(ui, &mut f.whole, "Whole words", "Match whole words only (Alt W)");
+                        chip(ui, &mut f.case, "Aa", "Case sensitive (Alt C)");
+                        ui.add_space(8.0);
                         ui.label(RichText::new(count).size(12.5).color(muted(dark)));
                     });
                 });
@@ -4318,7 +4375,7 @@ mod tests {
     #[test]
     fn find_searches_names_and_details_and_opens_the_result() {
         let mut app = App::new(None, None);
-        let (hits, total) = find_in_project(&app.project, &app.cat, "bOOk");
+        let (hits, total) = find_in_project(&app.project, &app.cat, &"bOOk".into());
         assert_eq!(total, hits.len());
         assert_eq!(hits[0].title, "Book", "the exact name comes first");
         assert_eq!(hits[0].rank, 0);
@@ -4338,15 +4395,15 @@ mod tests {
         let (diagram, shape) = (app.project.diagrams[last].id, app.project.diagrams[last].nodes[0].id);
         app.project.diagrams[last].nodes[0].set_prop("Author", "Zebediah Quince".into());
         app.project.diagrams[last].nodes[0].doc = "First line\nKept by the night porter".into();
-        let (hits, _) = find_in_project(&app.project, &app.cat, "quince");
+        let (hits, _) = find_in_project(&app.project, &app.cat, &"quince".into());
         assert_eq!(hits.len(), 1);
         assert_eq!((hits[0].diagram, hits[0].target), (diagram, FindTarget::Node(shape)));
         assert_eq!(hits[0].hint, Some(("author".to_string(), "Zebediah Quince".to_string())));
-        let (porter, _) = find_in_project(&app.project, &app.cat, "NIGHT PORTER");
+        let (porter, _) = find_in_project(&app.project, &app.cat, &"NIGHT PORTER".into());
         assert_eq!(porter[0].hint.as_ref().unwrap().0, "description");
-        assert!(find_in_project(&app.project, &app.cat, "no such thing anywhere").0.is_empty());
+        assert!(find_in_project(&app.project, &app.cat, &"no such thing anywhere".into()).0.is_empty());
         // With nothing typed every diagram is offered.
-        assert_eq!(find_in_project(&app.project, &app.cat, " ").0.len(), app.project.diagrams.len());
+        assert_eq!(find_in_project(&app.project, &app.cat, &" ".into()).0.len(), app.project.diagrams.len());
 
         let here = app.diagram().unwrap().id;
         app.open_find("quince");
@@ -4356,8 +4413,14 @@ mod tests {
         assert_eq!(app.sel, vec![shape]);
         assert_eq!(app.back, vec![here], "Back returns to where the search started");
 
-        assert_eq!(match_range("Größe der Bücher", "bü"), Some(12..15));
-        assert_eq!(match_range("İstanbul", "stan"), Some(2..6));
+        assert_eq!(match_range("Größe der Bücher", &"bü".into()), Some(12..15));
+        assert_eq!(match_range("İstanbul", &"stan".into()), Some(2..6));
+        // Match case and whole words, with the reference app's word characters.
+        assert_eq!(match_range("Book bookCase", &FindQuery::new("book", true, false)), Some(5..9));
+        assert_eq!(match_range("Book", &FindQuery::new("book", true, false)), None);
+        assert_eq!(match_range("bookCase Book", &FindQuery::new("book", false, true)), Some(9..13));
+        assert_eq!(match_range("my_book @book book", &FindQuery::new("book", false, true)), Some(14..18));
+        assert_eq!(match_range("(book)", &FindQuery::new("book", false, true)), Some(1..5));
     }
 
     fn sheet(name: &str) -> serde_json::Value {

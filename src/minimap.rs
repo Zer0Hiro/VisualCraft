@@ -146,11 +146,11 @@ impl Minimap {
         let inside = painter.with_clip_rect(panel.shrink(2.0).intersect(painter.clip_rect()));
         let simple = diagram.nodes.len() > SIMPLE_OVER;
         if !simple {
-            let centres: HashMap<u64, Pos2> = diagram.nodes.iter().map(|n| (n.id, map.to_map(n.rect().center()))).collect();
+            // The same routes as on the canvas, in the diagram's connector style.
             let line = Stroke::new(1.0, ink.gamma_multiply(0.45));
             for e in &diagram.edges {
-                if let (Some(a), Some(b)) = (centres.get(&e.from), centres.get(&e.to)) {
-                    inside.line_segment([*a, *b], line);
+                if let Some(path) = render::edge_path(diagram, e, cat) {
+                    inside.add(egui::Shape::line(path.into_iter().map(|p| map.to_map(p)).collect(), line));
                 }
             }
         }

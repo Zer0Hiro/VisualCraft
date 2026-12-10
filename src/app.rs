@@ -4000,6 +4000,11 @@ enum Icon {
 
 /// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
 /// draws it in a given colour (on a coloured bar, say) rather than the usual icon grey.
+/// How far a pressed button's picture moves down and right, in points: the original's toolbar
+/// painter adds 1 to the icon and text position while the button is armed, pressed or selected
+/// (vpplatform `v.bsd.q.a(Graphics, JComponent, v.bsd.u)`, bytecode 112-145).
+const PRESS_SHIFT: f32 = 1.0;
+
 fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Option<Color32>) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -4015,7 +4020,10 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
         (None, false) => muted(dark).gamma_multiply(0.5),
     };
     let w = Stroke::new(1.5, colour);
-    let c = rect.center();
+    // A pressed button's picture sinks by a point, down and to the right, as the original's
+    // toolbar buttons do.
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let c = rect.center() + if pressed { vec2(PRESS_SHIFT, PRESS_SHIFT) } else { Vec2::ZERO };
     match icon {
         Icon::Undo | Icon::Redo => {
             // An arrow that leaves to one side and curls back underneath.

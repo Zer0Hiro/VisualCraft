@@ -307,7 +307,7 @@ public enum Genre { FICTION, SCIENCE }
         let files = export(&original.diagrams[0], &cat, lang).unwrap();
         let ext = lang.extensions()[0];
         let sources: Vec<(String, String)> =
-            files.iter().filter(|(p, _)| p.extension().is_some_and(|e| e == ext) && !p.ends_with("__init__.py")).map(|(p, t)| (String::new(), t.clone())).collect();
+            files.iter().filter(|(p, _)| p.extension().is_some_and(|e| e == ext) && !p.ends_with("__init__.py")).map(|(_, t)| (String::new(), t.clone())).collect();
         assert_eq!(sources.len(), 7, "{lang:?}");
         let refs: Vec<(&str, &str)> = sources.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         let back = import_sources(lang, &refs, &cat);

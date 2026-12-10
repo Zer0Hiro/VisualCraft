@@ -8,7 +8,7 @@ use crate::layout;
 use crate::pdf;
 use crate::render::{self, Palette, View};
 use crate::shapes;
-use crate::theme::{self, accent, accent_ink, canvas_fill, family_colour, hairline, icon_ink, ink, muted, panel_fill, row_fill, Theme};
+use crate::theme::{self, accent, canvas_fill, family_colour, hairline, icon_ink, ink, muted, panel_fill, row_fill};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Key,
     Modifiers, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
@@ -33,9 +33,32 @@ const ZOOM_STEP: f32 = 0.1;
 ///, with Java's usual
 /// scroll amount of 3.
 pub const WHEEL_LINE_PX: f32 = 30.0;
-/// A dark teal: the colour of whatever is selected or being dragged.
 /// How long a message stays on the canvas before it fades away.
 const TOAST_SECS: f32 = 6.0;
+/// The view glides this long to a search result, a linked shape, the fitted diagram or a place
+/// clicked in the minimap; a little longer for a long way.
+const GLIDE_SECS: f32 = 0.22;
+const GLIDE_LONG_SECS: f32 = 0.28;
+/// Zoom In / Zoom Out ease to the next step over this long.
+const ZOOM_SECS: f32 = 0.12;
+/// The rings around a shape just arrived at last this long.
+const PULSE_SECS: f32 = 0.6;
+/// The search, dialogs and messages fade in over this long.
+const FADE_SECS: f32 = 0.14;
+/// Buttons, rows and tiles fade to their hover fill over this long.
+const HOVER_SECS: f32 = 0.12;
+
+/// The view on its way to another place in a diagram.
+struct Glide {
+    diagram: u64,
+    from: (Vec2, f32),
+    to: (Vec2, f32),
+    /// Filled in by the first frame that moves it.
+    start: Option<f64>,
+    secs: f32,
+    /// Start at full speed and settle (a zoom step) rather than ease in and out (a jump).
+    ease_out: bool,
+}
 
 #[derive(Clone, PartialEq)]
 enum Tool {
@@ -170,6 +193,13 @@ pub struct App {
     /// A shape just jumped to (from a search result or a link) and when its highlight began;
     /// the time is filled in by the first frame that draws it.
     pulse: Option<(u64, Option<f64>)>,
+    /// Where the view is gliding to, while it is.
+    glide: Option<Glide>,
+    /// When each thing that fades in (the search, a dialog) appeared, and the last frame it was
+    /// drawn in.
+    fades: HashMap<&'static str, (f64, u64)>,
+    /// Settings > Appearance: nothing glides, pulses or fades.
+    reduce_motion: bool,
     /// Shapes being moved or resized catch on the edges, centres and gaps of those around them.
     align_guides: bool,
     /// What lines up right now, drawn while dragging.
@@ -178,8 +208,8 @@ pub struct App {
     minimap: crate::minimap::Minimap,
     /// `--zoom`: the zoom a screenshot is taken at, instead of fitting the diagram.
     pub start_zoom: Option<f32>,
-    /// The mode, theme and accent the style was last built for.
-    style_applied: Option<(bool, Theme, Color32)>,
+    /// The mode and motion the style was last built for.
+    style_applied: Option<(bool, bool)>,
     file_window: Option<FileWindow>,
     /// Set when the window should close at the next frame (after a save on quit).
     close_now: bool,
@@ -266,6 +296,9 @@ impl App {
             captured: Arc::new(Mutex::new(None)),
             hide_selection: false,
             pulse: None,
+            glide: None,
+            fades: HashMap::new(),
+            reduce_motion: false,
             align_guides: true,
             guides: Default::default(),
             show_minimap: true,
@@ -336,6 +369,7 @@ impl App {
             check_updates: self.check_updates,
             align_guides: self.align_guides,
             minimap: self.show_minimap,
+            reduce_motion: self.reduce_motion,
             text_pane: self.text.open,
             text_pane_width: self.text.width,
             text_lang: self.text.lang,
@@ -346,7 +380,7 @@ impl App {
         (self.dark, self.system_theme, self.ui_scale, self.show_grid, self.snap, self.grid) = (p.dark, p.system_theme, p.ui_scale, p.show_grid, p.snap, p.grid);
         (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
         (self.hide_left, self.hide_right, self.check_updates) = (p.hide_left, p.hide_right, p.check_updates);
-        (self.align_guides, self.show_minimap) = (p.align_guides, p.minimap);
+        (self.align_guides, self.show_minimap, self.reduce_motion) = (p.align_guides, p.minimap, p.reduce_motion);
         (self.text.open, self.text.lang) = (p.text_pane, p.text_lang);
         self.text.set_width(p.text_pane_width);
         // A size or grid from a newer or edited file falls back to a sensible one.
@@ -361,7 +395,7 @@ impl App {
     /// The Settings window. Changes apply at once and are remembered for next time.
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
-        egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).default_width(340.0).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
+        let shown = egui::Window::new("Settings").open(&mut open).fade_in(false).fade_out(false).collapsible(false).resizable(false).default_width(340.0).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
             // A label on the left, its control on the right.
             let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
                 ui.horizontal(|ui| {
@@ -389,6 +423,7 @@ impl App {
                     }
                 });
             });
+            check(ui, &mut self.reduce_motion, "Reduce motion").on_hover_text("The view jumps instead of gliding, and nothing pulses or fades.");
             ui.add_space(8.0);
             section(ui, "Canvas");
             check(ui, &mut self.show_grid, "Show grid");
@@ -440,6 +475,9 @@ impl App {
                 });
             });
         });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "settings", shown.response.layer_id);
+        }
         self.settings_open = open;
         let now = self.current_prefs();
         if now != self.prefs {
@@ -475,6 +513,7 @@ impl App {
     }
     fn set_view_state(&mut self, pan: Vec2, zoom: f32) {
         self.auto_fit = None;
+        self.glide = None;
         if let Some(id) = self.diagram().map(|d| d.id) {
             self.views.insert(id, (pan, zoom.clamp(ZOOM_MIN, ZOOM_MAX)));
         }
@@ -1026,21 +1065,97 @@ impl App {
         self.status = "Arranged".into();
     }
 
-    /// Fit the diagram in the window as the reference app does:
-    /// pad the area by 1/20 of its size on each side, scale so it fits, centre it.
-    fn fit_view(&mut self) {
-        let Some(b) = self.diagram().and_then(|d| d.bounds()) else {
-            self.set_view_state(vec2(40.0, 40.0), 1.0);
+    /// Whether things may move: not with "Reduce motion", and never in a picture or a test,
+    /// which show the final state at once.
+    fn motion(&self) -> bool {
+        !self.reduce_motion && self.screenshot_path.is_none() && !cfg!(test)
+    }
+
+    /// Bring the view to this pan and zoom: gliding there when things may move, at once
+    /// otherwise, and at once in a diagram that hasn't been shown yet.
+    fn glide_to(&mut self, pan: Vec2, zoom: f32, secs: f32) {
+        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let shown = self.diagram().map(|d| d.id).filter(|id| self.views.contains_key(id));
+        let Some(diagram) = shown.filter(|_| self.motion()) else {
+            self.set_view_state(pan, zoom);
             return;
         };
+        let from = self.view_state();
+        if (from.0 - pan).length() < 0.5 && (from.1 - zoom).abs() < 1e-4 {
+            self.set_view_state(pan, zoom);
+            return;
+        }
+        // A long way takes a little longer.
+        let secs = if secs == GLIDE_SECS { secs + (GLIDE_LONG_SECS - GLIDE_SECS) * ((from.0 - pan).length() / 3000.0).min(1.0) } else { secs };
+        self.auto_fit = None;
+        self.glide = Some(Glide { diagram, from, to: (pan, zoom), start: None, secs, ease_out: secs == ZOOM_SECS });
+    }
+
+    /// Move a gliding view on by one frame. The point in the middle of the canvas travels in a
+    /// straight line while the zoom changes by equal ratios, so a fit neither swings nor lurches.
+    fn step_glide(&mut self, ctx: &egui::Context) {
+        let Some(mut g) = self.glide.take() else { return };
+        if self.diagram().map(|d| d.id) != Some(g.diagram) {
+            // Another diagram was opened meanwhile: the one left behind is where it was going.
+            self.views.insert(g.diagram, g.to);
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let start = *g.start.get_or_insert(now);
+        let t = ((now - start) as f32 / g.secs).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            self.views.insert(g.diagram, g.to);
+            return;
+        }
+        let e = if g.ease_out { ease_out_cubic(t) } else { ease_in_out_cubic(t) };
+        let half = self.canvas_rect.size() / 2.0;
+        let middle = |(pan, zoom): (Vec2, f32)| (half - pan) / zoom;
+        let zoom = g.from.1 * (g.to.1 / g.from.1).powf(e);
+        let at = middle(g.from) + (middle(g.to) - middle(g.from)) * e;
+        self.views.insert(g.diagram, (half - at * zoom, zoom));
+        self.glide = Some(g);
+        ctx.request_repaint();
+    }
+
+    /// Fade in what was just drawn on `layer` (the search, a dialog) from the frame it first
+    /// appears: straight from clear to full, as the reference app's one fade runs
+    /// (alpha = 100 - elapsed * 100 / duration, the other way round).
+    fn fade_in(&mut self, ctx: &egui::Context, key: &'static str, layer: egui::LayerId) {
+        let now = ctx.input(|i| i.time);
+        let start = self.fades.get(key).filter(|(_, frame)| frame + 1 >= self.frames).map_or(now, |(start, _)| *start);
+        self.fades.insert(key, (start, self.frames));
+        let alpha = (now - start) as f32 / FADE_SECS;
+        if self.motion() && alpha < 1.0 {
+            fade_layer(ctx, layer, alpha);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Where the diagram fits in the window as the reference app fits it:
+    /// pad the area by 1/20 of its size on each side, scale so it fits, centre it.
+    fn fit_target(&self) -> Option<(Vec2, f32)> {
+        let Some(b) = self.diagram().and_then(|d| d.bounds()) else { return Some((vec2(40.0, 40.0), 1.0)) };
         let b = b.expand2(b.size() / 20.0);
         let avail = self.canvas_rect.size();
         if avail.x <= 0.0 || avail.y <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
-            return;
+            return None;
         }
         let zoom = (avail.x / b.width()).min(avail.y / b.height()).clamp(ZOOM_MIN, ZOOM_MAX);
-        let pan = avail / 2.0 - b.center().to_vec2() * zoom;
-        self.set_view_state(pan, zoom);
+        Some((avail / 2.0 - b.center().to_vec2() * zoom, zoom))
+    }
+
+    /// Fit the diagram in the window, at once.
+    fn fit_view(&mut self) {
+        if let Some((pan, zoom)) = self.fit_target() {
+            self.set_view_state(pan, zoom);
+        }
+    }
+
+    /// Fit the diagram in the window when asked to: the view glides there.
+    fn fit_glide(&mut self) {
+        if let Some((pan, zoom)) = self.fit_target() {
+            self.glide_to(pan, zoom, GLIDE_SECS);
+        }
     }
 
     fn zoom_by(&mut self, factor: f32, around: Option<Pos2>) {
@@ -1048,10 +1163,14 @@ impl App {
         self.zoom_to(zoom * factor, around);
     }
 
-    /// Zoom In / Zoom Out as in the reference app: a fixed step of 0.1, within the zoom limits.
+    /// Zoom In / Zoom Out as in the reference app: a fixed step of 0.1, within the zoom limits,
+    /// about the middle of the canvas. A step taken while the last one still eases adds to it.
     fn zoom_step(&mut self, up: bool) {
-        let (_, zoom) = self.view_state();
-        self.zoom_to(if up { zoom + ZOOM_STEP } else { zoom - ZOOM_STEP }, None);
+        let here = self.diagram().map(|d| d.id);
+        let (pan, zoom) = self.glide.as_ref().filter(|g| Some(g.diagram) == here).map_or_else(|| self.view_state(), |g| g.to);
+        let new_zoom = (if up { zoom + ZOOM_STEP } else { zoom - ZOOM_STEP }).clamp(ZOOM_MIN, ZOOM_MAX);
+        let local = self.canvas_rect.size() / 2.0;
+        self.glide_to(local - (local - pan) * (new_zoom / zoom), new_zoom, ZOOM_SECS);
     }
 
     fn zoom_to(&mut self, new_zoom: f32, around: Option<Pos2>) {
@@ -1196,11 +1315,10 @@ impl App {
             ctx.set_zoom_factor(self.ui_scale);
         }
         self.autosave(&ctx);
-        let family = self.diagram().and_then(|d| self.cat.diagram(&d.kind)).map(|d| d.family.clone()).unwrap_or_default();
-        theme::set_frame(self.dark, &family);
-        let look = (self.dark, theme::get(), accent());
+        theme::set_dark(self.dark);
+        let look = (self.dark, self.motion());
         if self.style_applied != Some(look) {
-            apply_style(&ctx, self.dark);
+            apply_style(&ctx, self.dark, self.motion());
             self.style_applied = Some(look);
         }
         self.frames += 1;
@@ -1222,50 +1340,30 @@ impl App {
         }
 
         let wide = ctx.content_rect().width() >= 1100.0;
-        // Flat panels edge to edge, parted by hairlines: the bar on top and the status line below
-        // run the full width, the sidebar and properties stand between them beside the canvas.
+        // The bar on top and the status line below run the full width; the sidebar and the
+        // properties are rounded cards that float on a backdrop, which also lies under the canvas.
         let dark = self.dark;
-        let flat = |left: i8, right: i8, top: i8, bottom: i8| egui::Frame::new().fill(panel_fill(dark)).inner_margin(egui::Margin { left, right, top, bottom });
-        // In a theme with cards the side panels are rounded and float on a backdrop that also
-        // lies under the canvas; the bars keep their full width.
-        let cards = theme::cards();
-        let card = |left: i8, right: i8, top: i8, outer: egui::Margin| {
-            if cards {
-                egui::Frame::new().fill(panel_fill(dark)).corner_radius(14).shadow(theme::card_shadow(dark)).outer_margin(outer).inner_margin(egui::Margin { left, right, top, bottom: 6 })
-            } else {
-                flat(left, right, top, 0)
-            }
-        };
-        if let Some((from, to)) = theme::backdrop(dark) {
-            theme::paint_diagonal(ui.painter(), ctx.content_rect(), from, to);
-        }
-        let bar = theme::bar_fill(dark);
-        let (bar_frame, status_frame) = if bar.len() > 1 || cards { (flat(14, 10, 0, 0).fill(Color32::TRANSPARENT), flat(12, 10, 0, 0).fill(if cards { Color32::TRANSPARENT } else { panel_fill(dark) })) } else { (flat(14, 10, 0, 0), flat(12, 10, 0, 0)) };
-        egui::Panel::top("menu").show_separator_line(bar.len() == 1).frame(bar_frame).exact_size(44.0).show(ui, |ui| {
-            if bar.len() > 1 {
-                let whole = ui.max_rect().expand2(vec2(14.0, 0.0)).with_min_x(0.0).with_max_x(ui.ctx().content_rect().right());
-                theme::paint_gradient(ui.painter(), whole, &bar);
-            }
-            if theme::get() == Theme::Brand {
-                let r = ui.max_rect();
-                let line = Rect::from_min_max(pos2(0.0, r.bottom() - 2.0), pos2(ui.ctx().content_rect().right(), r.bottom()));
-                theme::paint_trio_line(ui.painter(), line);
-            }
+        let bare = |left: i8, right: i8| egui::Frame::new().inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
+        let card = |left: i8, right: i8, top: i8, outer: egui::Margin| egui::Frame::new().fill(panel_fill(dark)).corner_radius(14).shadow(theme::card_shadow(dark)).outer_margin(outer).inner_margin(egui::Margin { left, right, top, bottom: 6 });
+        let (from, to) = theme::backdrop(dark);
+        theme::paint_diagonal(ui.painter(), ctx.content_rect(), from, to);
+        egui::Panel::top("menu").show_separator_line(false).frame(bare(14, 10)).exact_size(44.0).show(ui, |ui| {
+            let whole = ui.max_rect().expand2(vec2(14.0, 0.0)).with_min_x(0.0).with_max_x(ui.ctx().content_rect().right());
+            theme::paint_gradient(ui.painter(), whole, &theme::bar_fill(dark));
             self.top_bar(ui)
         });
-        egui::Panel::bottom("status").show_separator_line(!cards).frame(status_frame).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("status").show_separator_line(false).frame(bare(12, 10)).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
         if !self.hide_left {
             let outer = egui::Margin { left: 10, right: 4, top: 10, bottom: 2 };
-            egui::Panel::left("left").show_separator_line(!cards).frame(card(8, 8, 12, outer)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
+            egui::Panel::left("left").show_separator_line(false).frame(card(8, 8, 12, outer)).default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0).show(ui, |ui| self.left_panel(ui));
         }
         self.text_panel(ui);
         // On narrow screens the properties panel only opens for a selection, leaving room to draw.
         if !self.hide_right && (wide || self.show_props || !self.sel.is_empty()) {
             let outer = egui::Margin { left: 4, right: 10, top: 10, bottom: 2 };
-            egui::Panel::right("right").show_separator_line(!cards).frame(card(16, 16, 14, outer)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
+            egui::Panel::right("right").show_separator_line(false).frame(card(16, 16, 14, outer)).default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0).show(ui, |ui| self.right_panel(ui));
         }
-        let canvas = if cards { Color32::TRANSPARENT } else { canvas_fill(dark) };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas)).show(ui, |ui| self.canvas(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui));
 
         self.new_diagram_window(&ctx);
         self.find_window(&ctx);
@@ -1395,7 +1493,7 @@ impl App {
             self.set_view_state(pan, 1.0);
         }
         if cmd(Key::Num1) {
-            self.fit_view();
+            self.fit_glide();
         }
         if cmd(Key::Equals) || cmd(Key::Plus) {
             self.zoom_step(true);
@@ -1465,33 +1563,24 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         use egui::containers::menu::MenuButton;
         fn menu(label: &str) -> MenuButton<'_> {
-            let mut text = RichText::new(label).size(14.0);
-            if theme::bar_is_coloured() {
-                text = text.color(Color32::WHITE);
-            }
-            MenuButton::from_button(egui::Button::new(text).frame_when_inactive(false))
+            MenuButton::from_button(egui::Button::new(RichText::new(label).size(14.0)).frame_when_inactive(false))
         }
         let dark = self.dark;
-        let (ink, muted) = (theme::bar_ink(dark), theme::bar_muted(dark));
+        let (ink, muted) = (ink(dark), theme::bar_muted(dark));
         ui.horizontal_centered(|ui| {
-            if let Some(base) = theme::bar_wash(dark) {
-                // Buttons on a coloured or gradient bar: a wash of white, not the panel's fill.
-                let v = ui.visuals_mut();
-                let wash = |a: u16| Color32::from_rgba_unmultiplied(255, 255, 255, a.min(255) as u8);
-                for (w, more) in [(&mut v.widgets.inactive, 0), (&mut v.widgets.hovered, 28), (&mut v.widgets.active, 44), (&mut v.widgets.open, 28)] {
-                    w.weak_bg_fill = wash(base + more);
-                    w.bg_fill = wash(base + more);
-                    w.bg_stroke = Stroke::new(1.0, wash(base + 60));
-                }
+            // Buttons on the bar: a wash of white, not the panel's fill.
+            let base = theme::bar_wash(dark);
+            let v = ui.visuals_mut();
+            let wash = |a: u16| Color32::from_rgba_unmultiplied(255, 255, 255, a.min(255) as u8);
+            for (w, more) in [(&mut v.widgets.inactive, 0), (&mut v.widgets.hovered, 28), (&mut v.widgets.active, 44), (&mut v.widgets.open, 28)] {
+                w.weak_bg_fill = wash(base + more);
+                w.bg_fill = wash(base + more);
+                w.bg_stroke = Stroke::new(1.0, wash(base + 60));
             }
             ui.spacing_mut().item_spacing.x = 2.0;
             let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-            if theme::bar_is_coloured() {
-                // The mark keeps its own colours, so it sits on a white tile.
-                ui.painter().rect_filled(logo.expand(4.0), CornerRadius::same(7), Color32::WHITE);
-            }
             paint_logo(ui.painter(), logo, ink);
-            ui.add_space(if theme::bar_is_coloured() { 8.0 } else { 4.0 });
+            ui.add_space(4.0);
             bold_label(ui, "VisualCraft", 15.0, ink);
             ui.add_space(12.0);
             menu("File").ui(ui, |ui| self.file_menu(ui));
@@ -1508,7 +1597,7 @@ impl App {
                     self.set_view_state(p, 1.0);
                 }
                 if ui.add(egui::Button::new("Fit diagram").shortcut_text("Ctrl 1")).clicked() {
-                    self.fit_view();
+                    self.fit_glide();
                 }
                 ui.separator();
                 check(ui, &mut self.show_grid, "Show grid");
@@ -1542,7 +1631,7 @@ impl App {
             if crumb > 90.0 {
                 ui.add_space(10.0);
                 let (bar, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
-                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, if theme::bar_is_coloured() { muted.gamma_multiply(0.5) } else { hairline(dark) }));
+                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, hairline(dark)));
                 ui.add_space(12.0);
                 let here = self.diagram().map(|d| d.name.clone()).unwrap_or_default();
                 let project = self.project.name.clone();
@@ -1570,27 +1659,26 @@ impl App {
     fn save_group(&mut self, ui: &mut egui::Ui, unsaved: bool) {
         ui.spacing_mut().item_spacing.x = 6.0;
         let dark = self.dark;
-        let on_bar = theme::bar_is_coloured().then(|| theme::bar_ink(dark));
-        if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad", on_bar).clicked() {
+        if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad", None).clicked() {
             self.settings_open = !self.settings_open;
         }
-        if icon_button(ui, Icon::Search, true, "Find a shape, a detail or a diagram (Ctrl+F)", on_bar).clicked() {
+        if icon_button(ui, Icon::Search, true, "Find a shape, a detail or a diagram (Ctrl+F)", None).clicked() {
             self.open_find("");
         }
         if primary(ui, "Save", true).on_hover_text("Ctrl+S").clicked() {
             self.save(false, Pending::None);
         }
-        ui.menu_button(RichText::new("Export").size(14.0).color(theme::bar_ink(dark)), |ui| self.export_menu(ui));
+        ui.menu_button(RichText::new("Export").size(14.0).color(ink(dark)), |ui| self.export_menu(ui));
         if unsaved {
             ui.add_space(8.0);
             ui.label(RichText::new("Unsaved changes").size(13.0).color(theme::bar_muted(dark)));
             ui.add_space(8.0);
         }
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), "Redo (Ctrl+Y)", on_bar).clicked() {
+        if icon_button(ui, Icon::Redo, !self.redo.is_empty(), "Redo (Ctrl+Y)", None).clicked() {
             self.do_redo();
         }
-        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), "Undo (Ctrl+Z)", on_bar).clicked() {
+        if icon_button(ui, Icon::Undo, !self.undo.is_empty(), "Undo (Ctrl+Z)", None).clicked() {
             self.do_undo();
         }
     }
@@ -1761,7 +1849,7 @@ impl App {
                 ui.spacing_mut().button_padding = vec2(7.0, 2.0);
                 let text = |ui: &mut egui::Ui, label: String, tip: &str| ui.add(egui::Button::new(RichText::new(label).size(12.5).color(grey)).frame_when_inactive(false)).on_hover_text(tip).clicked();
                 if text(ui, "Fit".into(), "Fit diagram (Ctrl 1)") {
-                    self.fit_view();
+                    self.fit_glide();
                 }
                 if text(ui, "+".into(), "Zoom in (Ctrl +)") {
                     self.zoom_step(true);
@@ -1777,14 +1865,13 @@ impl App {
                 ui.add_space(12.0);
                 // Whatever room is left goes to the summary, cut short on small windows.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let chip = theme::chip(self.dark).filter(|_| self.diagram().is_some());
                     let mut line = match self.diagram() {
-                        Some(d) if chip.is_some() => format!("{} shapes · {} connectors", d.nodes.len(), d.edges.len()),
-                        Some(d) => format!("{} · {} shapes · {} connectors", kind_sentence(&d.kind), d.nodes.len(), d.edges.len()),
+                        Some(d) => format!("{} shapes · {} connectors", d.nodes.len(), d.edges.len()),
                         None => "No diagram open".to_string(),
                     };
-                    // In the colourful themes the diagram type stands in a small pill.
-                    if let (Some((fill, words)), Some(d)) = (chip, self.diagram()) {
+                    // The diagram type stands in a small pill.
+                    if let Some(d) = self.diagram() {
+                        let (fill, words) = theme::chip(self.dark);
                         let kind = kind_sentence(&d.kind);
                         ui.spacing_mut().item_spacing.x = 8.0;
                         pill(ui, RichText::new(kind).size(12.0).color(words), fill, 10);
@@ -1849,8 +1936,7 @@ impl App {
             ui.add_space(8.0);
             section(ui, "Diagrams");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let tint = (theme::get() != Theme::Classic).then(|| accent_ink(self.dark));
-                if icon_button(ui, Icon::Plus, true, "New diagram (Ctrl+N)", tint).clicked() {
+                if icon_button(ui, Icon::Plus, true, "New diagram (Ctrl+N)", Some(accent())).clicked() {
                     self.open_new_diagram();
                 }
             });
@@ -2002,32 +2088,17 @@ impl App {
                     let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
                     let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE_H), Sense::click());
                     let v = ui.visuals();
-                    let look = theme::get();
+                    // Each shape on its own soft card, which fades to the hover fill.
                     let bg = if active {
                         row_fill(dark)
-                    } else if resp.hovered() {
-                        v.widgets.hovered.weak_bg_fill
-                    } else if look == Theme::Soft {
-                        // Each shape on its own soft card.
-                        theme::mix(panel_fill(dark), accent(), if dark { 0.07 } else { 0.04 })
                     } else {
-                        panel_fill(dark)
+                        let rest = theme::mix(panel_fill(dark), accent(), if dark { 0.07 } else { 0.04 });
+                        theme::mix(rest, v.widgets.hovered.weak_bg_fill, ui.ctx().animate_bool(resp.id, resp.hovered()))
                     };
-                    ui.painter().rect_filled(rect.shrink(if look == Theme::Soft { 2.5 } else { 1.0 }), CornerRadius::same(theme::radius()), bg);
+                    ui.painter().rect_filled(rect.shrink(2.5), CornerRadius::same(theme::RADIUS), bg);
                     let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(28.0, 20.0));
-                    // The little pictures take the theme's colours: a line, and a tint inside.
-                    let hue = match look {
-                        Theme::Brand => Some(theme::trio(if spec.is_edge() { 2 } else { 1 }, dark)),
-                        Theme::Soft | Theme::Vivid => Some(accent()),
-                        Theme::Classic | Theme::Calm => None,
-                    };
-                    let (line, inside) = match hue {
-                        _ if active => (accent_ink(dark), bg),
-                        Some(h) if look == Theme::Soft => (icon_ink(dark), theme::mix(bg, h, if dark { 0.3 } else { 0.2 })),
-                        Some(h) => (h, theme::mix(bg, h, if dark { 0.2 } else { 0.12 })),
-                        None => (icon_ink(dark), bg),
-                    };
-                    let line = if active && look == Theme::Classic { accent() } else { line };
+                    // The little pictures take a tint of the accent inside.
+                    let (line, inside) = if active { (accent(), bg) } else { (icon_ink(dark), theme::mix(bg, accent(), if dark { 0.3 } else { 0.2 })) };
                     paint_icon(ui.painter(), &spec, icon, &Palette::light(), Some((line, inside)));
                     let font = FontId::proportional(11.0);
                     let colour = if active { v.strong_text_color() } else { v.text_color() };
@@ -2263,7 +2334,7 @@ impl App {
         self.pulse = shape.map(|id| (id, None));
         let zoom = self.views.get(&diagram).map_or(1.0, |v| v.1);
         let avail = self.canvas_rect.size();
-        self.set_view_state(avail / 2.0 - r.center().to_vec2() * zoom, zoom);
+        self.glide_to(avail / 2.0 - r.center().to_vec2() * zoom, zoom, GLIDE_SECS);
     }
 
     /// Make a new diagram for a shape to open (a package gets a class diagram, a use case an
@@ -2659,6 +2730,7 @@ impl App {
                 self.auto_fit = Some((id, rect.size()));
             }
         }
+        self.step_glide(ui.ctx());
 
         // Zoom and pan with the wheel or trackpad.
         let pinched = self.pinch.as_ref().map_or(1.0, |p| p.take());
@@ -2730,22 +2802,24 @@ impl App {
         if self.status.is_empty() || self.screenshot_path.is_some() {
             return;
         }
-        let left = TOAST_SECS - (ui.input(|i| i.time) - self.toast_at) as f32;
+        let age = (ui.input(|i| i.time) - self.toast_at) as f32;
+        let left = TOAST_SECS - age;
         if left <= 0.0 {
             self.status.clear();
             self.toast.clear();
             return;
         }
-        // The last half second fades out.
-        let fade = (left / 0.5).min(1.0);
+        // It fades in, and the last half second fades out; both in a straight line.
+        let fade = if self.motion() { (age / FADE_SECS).min(left / 0.5).min(1.0) } else { 1.0 };
         if fade < 1.0 {
             ui.ctx().request_repaint();
         } else {
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(left - 0.5));
+            let still = if self.motion() { left - 0.5 } else { left };
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(still));
         }
         let dark = self.dark;
         let mut dismiss = false;
-        egui::Area::new(egui::Id::unique("toast")).pivot(Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(14.0, -14.0)).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("toast")).fade_in(false).pivot(Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(14.0, -14.0)).show(ui.ctx(), |ui| {
             ui.set_opacity(fade);
             let (fill, chip) = if dark { (Color32::from_rgb(38, 43, 53), Color32::from_rgb(62, 68, 82)) } else { (Color32::from_rgb(24, 29, 39), Color32::from_rgb(55, 62, 76)) };
             egui::Frame::new().fill(fill).corner_radius(8).inner_margin(egui::Margin { left: 14, right: 8, top: 7, bottom: 7 }).show(ui, |ui| {
@@ -2765,25 +2839,31 @@ impl App {
         }
     }
 
-    /// A brief highlight on the shape a search result or a link led to: two rings in the accent
-    /// that grow out of its outline and fade, so the eye lands on it. Skipped when animations
-    /// are turned off (egui's animation time of zero, which a reduced-motion setting would set).
+    /// A brief highlight on the shape a search result or a link led to: once the view has
+    /// arrived, two rings in the accent grow out of its outline and fade, so the eye lands on it.
+    /// With "Reduce motion" it is a still outline for as long. Never in a picture.
     fn paint_pulse(&mut self, ui: &egui::Ui, painter: &egui::Painter) {
-        const SECS: f32 = 0.6;
         let Some((id, started)) = self.pulse else { return };
+        if self.glide.is_some() {
+            return;
+        }
         let now = ui.input(|i| i.time);
         let start = started.unwrap_or(now);
-        let t = (now - start) as f32 / SECS;
+        let t = (now - start) as f32 / PULSE_SECS;
         let rect = self.diagram().and_then(|d| d.node(id)).map(|n| self.view().rect_to_screen(n.rect()));
-        let (Some(rect), true) = (rect, t < 1.0 && ui.style().animation_time > 0.0) else {
+        let (Some(rect), true) = (rect, t < 1.0 && self.screenshot_path.is_none()) else {
             self.pulse = None;
             return;
         };
         self.pulse = Some((id, Some(start)));
+        if !self.motion() {
+            painter.rect_stroke(rect.expand(3.0), CornerRadius::same(4), Stroke::new(2.0, accent()), StrokeKind::Outside);
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32((1.0 - t) * PULSE_SECS));
+            return;
+        }
         for delay in [0.0, 0.25] {
             let u = ((t - delay) / (1.0 - delay)).clamp(0.0, 1.0);
-            // Ease out: fast at first, settling.
-            let grown = 1.0 - (1.0 - u).powi(3);
+            let grown = ease_out_cubic(u);
             let stroke = Stroke::new(2.5 * (1.0 - u) + 0.5, accent().gamma_multiply((1.0 - u) * 0.9));
             painter.rect_stroke(rect.expand(3.0 + 18.0 * grown), CornerRadius::same(4), stroke, StrokeKind::Outside);
         }
@@ -2803,7 +2883,15 @@ impl App {
         let out = self.minimap.interact(ui, self.canvas_rect, &self.view(), bounds);
         if let Some(centre) = out.centre {
             let (_, zoom) = self.view_state();
-            self.set_view_state(crate::minimap::pan_to(centre, self.canvas_rect.size(), zoom), zoom);
+            let pan = crate::minimap::pan_to(centre, self.canvas_rect.size(), zoom);
+            // A press away from the frame glides there; dragging the frame follows the hand, and
+            // holding still after the press lets the glide finish.
+            let on_its_way = self.glide.as_ref().is_some_and(|g| (g.to.0 - pan).length() < 0.5);
+            if out.jump {
+                self.glide_to(pan, zoom, GLIDE_SECS);
+            } else if !on_its_way {
+                self.set_view_state(pan, zoom);
+            }
         }
         out.over
     }
@@ -3234,6 +3322,7 @@ impl App {
         let mut done = false;
         let mut cancel = false;
         egui::Area::new(egui::Id::unique("inline-edit"))
+            .fade_in(false)
             .fixed_pos(pos2(anchor.center().x - width / 2.0, anchor.center().y - 16.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
@@ -3306,7 +3395,7 @@ impl App {
                     ui.close();
                 }
                 if ui.button("Fit diagram").clicked() {
-                    self.fit_view();
+                    self.fit_glide();
                     ui.close();
                 }
             }
@@ -3319,8 +3408,10 @@ impl App {
         let Some(mut nd) = self.new_diagram.take() else { return };
         let mut open = true;
         let mut create: Option<String> = None;
-        egui::Window::new("New diagram")
+        let shown = egui::Window::new("New diagram")
             .open(&mut open)
+            .fade_in(false)
+            .fade_out(false)
             .collapsible(false)
             .resizable(false)
             .default_width(620.0)
@@ -3401,6 +3492,9 @@ impl App {
                     });
                 });
             });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "new-diagram", shown.response.layer_id);
+        }
         if let Some(kind) = create {
             self.checkpoint();
             let id = self.project.new_id();
@@ -3422,7 +3516,7 @@ impl App {
     fn rename_window(&mut self, ctx: &egui::Context) {
         let Some((i, mut name)) = self.rename_diagram.take() else { return };
         let mut keep = true;
-        egui::Window::new("Rename diagram").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+        let shown = egui::Window::new("Rename diagram").fade_in(false).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(280.0));
             r.request_focus();
             ui.horizontal(|ui| {
@@ -3439,6 +3533,9 @@ impl App {
                 }
             });
         });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "rename", shown.response.layer_id);
+        }
         if keep {
             self.rename_diagram = Some((i, name));
         }
@@ -3451,7 +3548,7 @@ impl App {
         let mut open = true;
         let mut cancel = false;
         let mut export = false;
-        egui::Window::new("Export PDF").id(egui::Id::unique("pdf-export")).open(&mut open).collapsible(false).resizable(false).default_width(300.0).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+        let shown = egui::Window::new("Export PDF").id(egui::Id::unique("pdf-export")).open(&mut open).fade_in(false).fade_out(false).collapsible(false).resizable(false).default_width(300.0).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             section(ui, "Diagrams");
             ui.horizontal(|ui| {
                 let count = self.project.diagrams.len();
@@ -3482,6 +3579,9 @@ impl App {
                 }
             });
         });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "pdf", shown.response.layer_id);
+        }
         if export {
             match self.pdf_bytes(opts.all, opts.page) {
                 Ok(bytes) => {
@@ -3513,13 +3613,16 @@ impl App {
     fn big_paste_window(&mut self, ctx: &egui::Context) {
         let Some((verb, count)) = self.big_paste else { return };
         let mut done = false;
-        egui::Window::new(format!("{verb} Large Number of Shapes")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+        let shown = egui::Window::new(format!("{verb} Large Number of Shapes")).fade_in(false).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             ui.label(format!("You are going to {} {count} shapes which may take a long time.", verb.to_lowercase()));
             ui.add_space(8.0);
             check(ui, &mut self.big_paste_quiet, "Don't show again");
             ui.add_space(4.0);
             done = primary(ui, "OK", true).clicked();
         });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "big-paste", shown.response.layer_id);
+        }
         if done {
             self.big_paste = None;
         }
@@ -3530,7 +3633,7 @@ impl App {
             return;
         }
         let mut choice = None;
-        egui::Window::new("Unsaved changes").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+        let shown = egui::Window::new("Unsaved changes").fade_in(false).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             ui.label(format!("“{}” has changes that aren't saved yet.", self.project.name));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -3545,6 +3648,9 @@ impl App {
                 }
             });
         });
+        if let Some(shown) = shown {
+            self.fade_in(ctx, "confirm", shown.response.layer_id);
+        }
         let Some(c) = choice else { return };
         let action = std::mem::replace(&mut self.confirm, Pending::None);
         match c {
@@ -3572,31 +3678,7 @@ fn section(ui: &mut egui::Ui, text: &str) {
     let dark = ui.visuals().dark_mode;
     let grey = muted(dark);
     let words = |colour: Color32| RichText::new(text.to_uppercase()).size(11.0).extra_letter_spacing(0.9).color(colour);
-    // The sidebar's three headings take the icon's three shapes or colours, in order.
-    let place = match text {
-        "Shapes" | "Canvas" | "Page size" => 1,
-        "Connectors" | "Files" | "Linked diagrams" => 2,
-        _ => 0,
-    };
-    match theme::get() {
-        Theme::Classic | Theme::Calm => {
-            ui.label(words(grey));
-        }
-        Theme::Soft => {
-            ui.label(words(theme::mix(grey, accent(), 0.65)));
-        }
-        Theme::Brand => {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let (dot, _) = ui.allocate_exact_size(vec2(11.0, 14.0), Sense::hover());
-                theme::paint_bullet(ui.painter(), dot.center(), place);
-                ui.label(words(theme::mix(grey, ink(dark), 0.35)));
-            });
-        }
-        Theme::Vivid => {
-            pill(ui, words(Color32::WHITE), theme::heading_colour(place), 5);
-        }
-    }
+    ui.label(words(theme::mix(grey, accent(), 0.65)));
 }
 
 /// Words in a small filled pill of a fixed height, whatever the row around it.
@@ -3642,20 +3724,15 @@ fn read_only(ui: &mut egui::Ui, text: &str) {
     });
 }
 
-/// The main action's button, in the theme's strongest colour (classic: near-black with white
-/// words, the other way round in dark mode). A theme with a gradient paints it under the words.
+/// The main action's button: one solid colour with white words, a little lighter under the
+/// pointer.
 fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
-    let dark = ui.visuals().dark_mode;
-    let (fill, words) = theme::primary(dark);
-    let Some((from, to)) = theme::primary_gradient() else {
-        return ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.0).color(words)).fill(fill).stroke(Stroke::NONE));
-    };
+    let (fill, words) = theme::primary();
     let under = ui.painter().add(egui::Shape::Noop);
     let resp = ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.0).color(words)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE));
-    let fade = if enabled { 1.0 } else { 0.45 };
-    let lift = if resp.hovered() { 0.12 } else { 0.0 };
-    let tone = |c: Color32| theme::mix(c, Color32::WHITE, lift).gamma_multiply(fade);
-    ui.painter().set(under, theme::gradient_pill(ui.ctx().pixels_per_point(), resp.rect, theme::radius() as f32, tone(from), tone(to)));
+    let lift = ui.ctx().animate_bool(resp.id.with("lift"), enabled && resp.hovered()) * 0.14;
+    let fill = theme::mix(fill, Color32::WHITE, lift).gamma_multiply(if enabled { 1.0 } else { 0.45 });
+    ui.painter().set(under, egui::Shape::rect_filled(resp.rect, CornerRadius::same(theme::RADIUS), fill));
     resp
 }
 
@@ -3688,11 +3765,10 @@ fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     let b = Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(16.0, 16.0));
     let p = ui.painter();
     if *on {
-        let classic = theme::get() == Theme::Classic;
-        p.rect_filled(b, CornerRadius::same(4), if dark || !classic { accent() } else { ink(false) });
+        p.rect_filled(b, CornerRadius::same(4), accent());
         let tick = vec![b.left_top() + vec2(4.0, 8.3), b.left_top() + vec2(6.9, 11.2), b.left_top() + vec2(12.0, 5.2)];
-        // The bright accents of the dark themes want a dark tick.
-        p.add(egui::Shape::line(tick, Stroke::new(1.7, if dark && !classic { Color32::from_rgb(10, 16, 28) } else { Color32::WHITE })));
+        // The bright accent of the dark mode wants a dark tick.
+        p.add(egui::Shape::line(tick, Stroke::new(1.7, if dark { Color32::from_rgb(10, 16, 28) } else { Color32::WHITE })));
     } else {
         let line = if resp.hovered() { muted(dark) } else { ui.visuals().widgets.hovered.bg_stroke.color };
         p.rect(b, CornerRadius::same(4), ui.visuals().text_edit_bg_color(), Stroke::new(1.0, line), StrokeKind::Inside);
@@ -3729,8 +3805,9 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
     let dark = ui.visuals().dark_mode;
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
-    if enabled && resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill);
+    let lit = ui.ctx().animate_bool(resp.id, enabled && resp.hovered());
+    if lit > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(6), ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(lit));
     }
     let colour = match (tint, enabled) {
         (Some(t), true) => t,
@@ -3758,8 +3835,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
             for (y, knob) in [(-3.5, 3.0), (3.5, -3.0)] {
                 p.line_segment([c + vec2(-6.5, y), c + vec2(6.5, y)], w);
                 // The knobs are filled, so the line doesn't show through them.
-                let under = if tint.is_some() { theme::bar_fill(dark).last().copied().unwrap_or(panel_fill(dark)) } else { panel_fill(dark) };
-                p.circle(c + vec2(knob, y), 2.0, under, w);
+                p.circle(c + vec2(knob, y), 2.0, theme::bar_fill(dark)[2], w);
             }
         }
         Icon::Plus => {
@@ -3771,6 +3847,38 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
     resp.on_hover_text(tip)
 }
 
+/// Fast at first, settling.
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Slow away, fast through the middle, slow to arrive.
+fn ease_in_out_cubic(t: f32) -> f32 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Make everything drawn on `layer` so far this frame see-through by `alpha` (0 clear, 1 as
+/// drawn).
+fn fade_layer(ctx: &egui::Context, layer: egui::LayerId, alpha: f32) {
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        let count = list.all_entries().len();
+        for i in 0..count {
+            list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                egui::epaint::shape_transform::adjust_colors(&mut s.shape, move |c| {
+                    if *c != Color32::PLACEHOLDER {
+                        *c = c.gamma_multiply(alpha);
+                    }
+                });
+            });
+        }
+    });
+}
+
 /// A diagram type in words for the status line: "Class Diagram" becomes "Class diagram".
 fn kind_sentence(kind: &str) -> String {
     match kind.strip_suffix(" Diagram") {
@@ -3779,14 +3887,14 @@ fn kind_sentence(kind: &str) -> String {
     }
 }
 
-fn apply_style(ctx: &egui::Context, dark: bool) {
+fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
     let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     let (panel, line, text) = (panel_fill(dark), hairline(dark), ink(dark));
-    // Chosen things get a soft teal fill and teal words; a focused field a teal outline.
+    // Chosen things get a soft fill and words in the accent; a focused field an accent outline.
     visuals.selection.bg_fill = row_fill(dark);
-    visuals.selection.stroke = Stroke::new(1.0, accent_ink(dark));
-    visuals.hyperlink_color = if theme::get() == Theme::Classic { accent() } else { accent_ink(dark) };
-    let r = CornerRadius::same(theme::radius());
+    visuals.selection.stroke = Stroke::new(1.0, accent());
+    visuals.hyperlink_color = accent();
+    let r = CornerRadius::same(theme::RADIUS);
     visuals.widgets.noninteractive.corner_radius = r;
     visuals.widgets.inactive.corner_radius = r;
     visuals.widgets.hovered.corner_radius = r;
@@ -3795,15 +3903,13 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
     visuals.window_corner_radius = CornerRadius::same(10);
     visuals.menu_corner_radius = CornerRadius::same(8);
     // Buttons and fields are outlined: the panel's fill with a hairline border, a light grey on hover.
-    let (mut hover, field, edge) = if dark {
+    let (hover, field, edge) = if dark {
         (Color32::from_rgb(34, 38, 47), Color32::from_rgb(15, 17, 21), Color32::from_rgb(70, 77, 91))
     } else {
         (Color32::from_rgb(243, 244, 246), Color32::WHITE, Color32::from_rgb(209, 213, 219))
     };
-    if theme::get() != Theme::Classic {
-        // Hovering leans a little towards the accent.
-        hover = theme::mix(hover, accent(), if dark { 0.10 } else { 0.07 });
-    }
+    // Hovering leans a little towards the accent.
+    let hover = theme::mix(hover, accent(), if dark { 0.10 } else { 0.07 });
     visuals.panel_fill = panel;
     visuals.window_fill = panel;
     visuals.window_stroke = Stroke::new(1.0, line);
@@ -3832,6 +3938,8 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         s.spacing.item_spacing = vec2(8.0, 6.0);
         s.spacing.button_padding = vec2(10.0, 5.0);
         s.spacing.interact_size.y = 28.0;
+        // Hover fills fade over this long; no time at all when motion is reduced.
+        s.animation_time = if motion { HOVER_SECS } else { 0.0 };
     });
 }
 
@@ -3981,55 +4089,22 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str, col: Color32) {
 fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str, family: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let dark = ui.visuals().dark_mode;
-    let look = theme::get();
-    let round = CornerRadius::same(theme::radius());
+    let round = CornerRadius::same(theme::RADIUS);
+    let lit = ui.ctx().animate_bool(resp.id, resp.hovered());
     let p = ui.painter();
-    let solid = look == Theme::Vivid && selected;
-    if solid {
-        p.rect_filled(rect, round, theme::strong());
-    } else if selected {
+    if selected {
         p.rect_filled(rect, round, row_fill(dark));
-    } else if resp.hovered() {
-        p.rect_filled(rect, round, ui.visuals().widgets.hovered.weak_bg_fill);
+    } else if lit > 0.0 {
+        p.rect_filled(rect, round, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(lit));
     }
-    if selected && matches!(look, Theme::Brand | Theme::Calm) {
-        // A short bar in the accent at the row's left edge.
-        let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 7.0), pos2(rect.left() + 3.0, rect.bottom() - 7.0));
-        p.rect_filled(bar, CornerRadius::same(2), accent());
-    }
+    // The diagram type's picture on a round tile in its family's colour.
     let glyph = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(18.0, 18.0));
     let tile = Rect::from_center_size(glyph.center() + vec2(2.0, 0.0), vec2(24.0, 24.0));
-    let mut x = glyph.right() + 8.0;
-    match look {
-        Theme::Classic => paint_kind_glyph(p, glyph, kind, if selected { icon_ink(dark) } else { muted(dark) }),
-        Theme::Calm => paint_kind_glyph(p, glyph.translate(vec2(2.0, 0.0)), kind, if selected { accent_ink(dark) } else { muted(dark) }),
-        Theme::Brand => {
-            // Each diagram type keeps one of the icon's three colours.
-            let colour = theme::trio(kind.bytes().map(usize::from).sum::<usize>(), dark);
-            p.rect_filled(tile, CornerRadius::same(7), theme::mix(if selected { row_fill(dark) } else { panel_fill(dark) }, colour, if dark { 0.24 } else { 0.15 }));
-            paint_kind_glyph(p, tile.shrink(4.0), kind, colour);
-            x = tile.right() + 9.0;
-        }
-        Theme::Soft => {
-            let line = if dark { theme::mix(family, Color32::WHITE, 0.45) } else { theme::mix(family, Color32::BLACK, 0.22) };
-            p.circle_filled(tile.center(), 12.5, theme::mix(panel_fill(dark), family, if dark { 0.3 } else { 0.2 }));
-            paint_kind_glyph(p, tile.shrink(5.0), kind, line);
-            x = tile.right() + 9.0;
-        }
-        Theme::Vivid => {
-            let (under, line) = if solid { (Color32::WHITE, family) } else { (family, Color32::WHITE) };
-            p.rect_filled(tile, CornerRadius::same(6), under);
-            paint_kind_glyph(p, tile.shrink(4.0), kind, line);
-            x = tile.right() + 9.0;
-        }
-    }
-    let color = if solid {
-        Color32::WHITE
-    } else if selected {
-        ui.visuals().strong_text_color()
-    } else {
-        ui.visuals().text_color()
-    };
+    let line = if dark { theme::mix(family, Color32::WHITE, 0.45) } else { theme::mix(family, Color32::BLACK, 0.22) };
+    p.circle_filled(tile.center(), 12.5, theme::mix(panel_fill(dark), family, if dark { 0.3 } else { 0.2 }));
+    paint_kind_glyph(p, tile.shrink(5.0), kind, line);
+    let x = tile.right() + 9.0;
+    let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
     let font = FontId::proportional(14.0);
     let galley = p.layout(text.to_string(), font.clone(), color, rect.right() - x - 8.0);
     let row = galley.rows.first().map(|r| r.text()).unwrap_or_default();
@@ -4198,6 +4273,8 @@ struct Prefs {
     align_guides: bool,
     /// The overview in the canvas corner.
     minimap: bool,
+    /// No glides, pulses or fades.
+    reduce_motion: bool,
     /// The text editor pane: open, how wide, and in which language.
     text_pane: bool,
     text_pane_width: f32,
@@ -4223,6 +4300,7 @@ impl Default for Prefs {
             check_updates: true,
             align_guides: true,
             minimap: true,
+            reduce_motion: false,
             text_pane: false,
             text_pane_width: textpane::DEFAULT_WIDTH,
             text_lang: interop::live::Lang::Mermaid,
@@ -4519,7 +4597,7 @@ fn marked(text: &str, q: &FindQuery, size: f32, colour: Color32, dark: bool, max
     let plain = egui::TextFormat { font_id: FontId::proportional(size), color: colour, ..Default::default() };
     match match_range(text, q) {
         Some(r) => {
-            let teal = accent_ink(dark);
+            let teal = accent();
             let lit = egui::TextFormat { color: teal, background: accent().gamma_multiply(if dark { 0.34 } else { 0.13 }), ..plain.clone() };
             job.append(&text[..r.start], 0.0, plain.clone());
             job.append(&text[r.clone()], 0.0, lit);
@@ -4591,7 +4669,7 @@ impl App {
                 if let Some(r) = ends {
                     self.sel = vec![id];
                     let zoom = self.views.get(&hit.diagram).map_or(1.0, |v| v.1);
-                    self.set_view_state(self.canvas_rect.size() / 2.0 - r.center().to_vec2() * zoom, zoom);
+                    self.glide_to(self.canvas_rect.size() / 2.0 - r.center().to_vec2() * zoom, zoom, GLIDE_SECS);
                 }
             }
         }
@@ -4611,11 +4689,12 @@ impl App {
         let mut open: Option<usize> = None;
 
         // Everything behind dims a little; a click there closes the search.
-        egui::Area::new(egui::Id::unique("find-shade")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        let shade = egui::Area::new(egui::Id::unique("find-shade")).fade_in(false).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
             let (rect, r) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(if dark { 120 } else { 56 }));
             close |= r.clicked();
         });
+        self.fade_in(ctx, "find-shade", shade.response.layer_id);
 
         // The keys that steer the list never reach the text field.
         let key = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
@@ -4646,7 +4725,7 @@ impl App {
         let pal = self.palette();
         let shadow = egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: Color32::from_black_alpha(if dark { 150 } else { 50 }) };
         let frame = egui::Frame::new().fill(panel_fill(dark)).stroke(Stroke::new(1.0, hairline(dark))).corner_radius(12).shadow(shadow);
-        egui::Area::new(egui::Id::unique("find")).order(egui::Order::Foreground).fixed_pos(pos2(screen.center().x - width / 2.0, top)).show(ctx, |ui| {
+        let shown = egui::Area::new(egui::Id::unique("find")).fade_in(false).order(egui::Order::Foreground).fixed_pos(pos2(screen.center().x - width / 2.0, top)).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -4810,6 +4889,7 @@ impl App {
                 });
             });
         });
+        self.fade_in(ctx, "find", shown.response.layer_id);
 
         if let Some(hit) = open.and_then(|i| f.hits.get(i)).cloned() {
             self.open_find_hit(&hit);

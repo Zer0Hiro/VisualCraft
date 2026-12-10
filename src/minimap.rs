@@ -83,6 +83,8 @@ pub struct Output {
     pub over: bool,
     /// The diagram point to bring to the middle of the canvas.
     pub centre: Option<Pos2>,
+    /// `centre` comes from a press away from the frame, not from dragging it: a jump.
+    pub jump: bool,
 }
 
 #[derive(Default)]
@@ -112,12 +114,13 @@ impl Minimap {
         self.shown = Some(map);
 
         let resp = ui.interact(panel, egui::Id::unique("minimap"), Sense::click_and_drag());
-        let mut out = Output { over: resp.hovered() || resp.is_pointer_button_down_on(), centre: None };
+        let mut out = Output { over: resp.hovered() || resp.is_pointer_button_down_on(), centre: None, jump: false };
         match resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on()) {
             Some(p) => {
                 let at = map.to_world(map.area.clamp(p));
                 // Pressing inside the frame drags it from where it was taken; pressing elsewhere
                 // brings the frame's middle there.
+                out.jump = self.drag.is_none() && !seen.contains(at);
                 let (_, grab) = *self.drag.get_or_insert_with(|| (world, if seen.contains(at) { at - seen.center() } else { Vec2::ZERO }));
                 out.centre = Some(at - grab);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -174,7 +177,7 @@ impl Minimap {
         // The part on screen: a teal frame, lightly tinted, kept inside the panel.
         let frame = map.rect_to_map(visible(canvas, view)).intersect(panel.shrink(2.5));
         if frame.is_positive() {
-            painter.rect(frame, 2.5, crate::theme::accent().gamma_multiply(if dark { 0.22 } else { 0.10 }), Stroke::new(1.5, crate::theme::accent_ink(dark)), StrokeKind::Inside);
+            painter.rect(frame, 2.5, crate::theme::accent().gamma_multiply(if dark { 0.22 } else { 0.10 }), Stroke::new(1.5, crate::theme::accent()), StrokeKind::Inside);
         }
     }
 }

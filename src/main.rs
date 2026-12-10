@@ -51,10 +51,6 @@ fn main() -> eframe::Result<()> {
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
-            "--theme" => match args.next().as_deref().and_then(theme::Theme::parse) {
-                Some(t) => theme::set(t),
-                None => eprintln!("Themes: {}", theme::Theme::ALL.map(|t| t.name()).join(", ")),
-            },
             "--find" => find = args.next(),
             "--pdf" => pdf_out = args.next().map(PathBuf::from),
             "--all-diagrams" => all_diagrams = true,
@@ -67,7 +63,7 @@ fn main() -> eframe::Result<()> {
             "--text-pane" => text_pane = args.next(),
             "--select" => select = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme classic|brand|soft|vivid|calm] [--find TEXT] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--select SHAPE] [--zoom FACTOR] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),

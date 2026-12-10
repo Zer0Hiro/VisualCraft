@@ -10,6 +10,11 @@ const HEADERS: &[&str] = &["flowchart", "graph", "classDiagram", "sequenceDiagra
 
 /// Lines of the diagram without comments, front matter or a Markdown code fence.
 fn lines(text: &str) -> Vec<String> {
+    numbered(text).into_iter().map(|(_, l)| l).collect()
+}
+
+/// The same lines, each with its line number in the text (from 1).
+fn numbered(text: &str) -> Vec<(usize, String)> {
     let mut out = vec![];
     let mut in_front = false;
     let mut fenced = text.contains("```mermaid");
@@ -38,7 +43,7 @@ fn lines(text: &str) -> Vec<String> {
         if in_front || t.starts_with("%%") || t.is_empty() {
             continue;
         }
-        out.push(l.to_string());
+        out.push((i + 1, l.to_string()));
     }
     out
 }
@@ -178,15 +183,18 @@ fn link(s: &[char], i: &mut usize) -> Option<(String, bool, bool)> {
         let rest: String = s[*i + 1..].iter().collect();
         if let Some(end) = rest.find('|') {
             label = clean_label(&rest[..end]);
-            *i += end + 2;
+            *i += rest[..end].chars().count() + 2;
         }
     }
     Some((label, run.contains('.'), arrow))
 }
 
+/// Flowchart statements that draw nothing.
+const FLOW_SKIP: &[&str] = &["subgraph", "end", "direction", "classDef", "class ", "style", "linkStyle", "click", "accTitle", "accDescr", "title"];
+
 fn flowchart(body: &[String]) -> Sketch {
     let mut sk = Sketch::new("Flowchart", "Flowchart");
-    const SKIP: &[&str] = &["subgraph", "end", "direction", "classDef", "class ", "style", "linkStyle", "click", "accTitle", "accDescr", "title"];
+    const SKIP: &[&str] = FLOW_SKIP;
     for line in body {
         for stmt in line.split(';') {
             let t = stmt.trim();
@@ -271,6 +279,9 @@ fn apply_annotation(sk: &mut Sketch, key: &str, ann: &str) {
     }
 }
 
+/// Class diagram statements that draw nothing.
+const CLASS_SKIP: &[&str] = &["note", "direction", "classDef", "style", "click", "link ", "callback", "namespace", "cssClass"];
+
 fn class_diagram(body: &[String]) -> Sketch {
     let mut sk = Sketch::new("Class Diagram", "Class Diagram");
     let mut members_of: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
@@ -295,7 +306,7 @@ fn class_diagram(body: &[String]) -> Sketch {
             }
             continue;
         }
-        if t.starts_with("note") || t.starts_with("direction") || t.starts_with("classDef") || t.starts_with("style") || t.starts_with("click") || t.starts_with("link ") || t.starts_with("callback") || t.starts_with("namespace") || t == "}" || t.starts_with("cssClass") {
+        if CLASS_SKIP.iter().any(|k| t.starts_with(k)) || t == "}" {
             continue;
         }
         if let Some(rest) = t.strip_prefix("class ") {
@@ -341,9 +352,13 @@ fn class_diagram(body: &[String]) -> Sketch {
 
 // ----- sequence -----------------------------------------------------------------
 
+/// First words of sequence diagram lines that draw nothing, and the message arrows.
+const SEQUENCE_SKIP: &[&str] = &["loop", "alt", "else", "opt", "par", "and", "end", "critical", "break", "rect", "note", "Note", "activate", "deactivate", "autonumber", "box", "title", "link", "links", "create", "destroy", "option"];
+const SEQUENCE_ARROWS: &[&str] = &["->>", "-->>", "->", "-->", "-x", "--x", "-)", "--)", "<<->>"];
+
 fn sequence(body: &[String]) -> Sketch {
     let mut sk = Sketch::new("Sequence Diagram", "Sequence Diagram");
-    const SKIP: &[&str] = &["loop", "alt", "else", "opt", "par", "and", "end", "critical", "break", "rect", "note", "Note", "activate", "deactivate", "autonumber", "box", "title", "link", "links", "create", "destroy", "option"];
+    const SKIP: &[&str] = SEQUENCE_SKIP;
     for line in body {
         let t = line.trim();
         let first = t.split_whitespace().next().unwrap_or("");
@@ -367,7 +382,7 @@ fn sequence(body: &[String]) -> Sketch {
             Some(i) => (&t[..i], t[i + 1..].trim()),
             None => (t, ""),
         };
-        let Some(pos) = ["->>", "-->>", "->", "-->", "-x", "--x", "-)", "--)", "<<->>"].iter().filter_map(|a| head.find(a)).min() else { continue };
+        let Some(pos) = SEQUENCE_ARROWS.iter().filter_map(|a| head.find(a)).min() else { continue };
         let from = head[..pos].trim();
         let mut end = pos;
         let hb: Vec<char> = head.chars().collect();
@@ -389,6 +404,9 @@ fn sequence(body: &[String]) -> Sketch {
 
 // ----- state --------------------------------------------------------------------
 
+/// State diagram statements that draw nothing.
+const STATE_SKIP: &[&str] = &["note", "direction", "classDef", "class ", "skinparam", "hide", "title", "end note"];
+
 /// Shared with PlantUML, whose state syntax is the same.
 pub fn state(body: &[String], kind: &str) -> Sketch {
     let mut sk = Sketch::new(kind, kind);
@@ -408,7 +426,7 @@ pub fn state(body: &[String], kind: &str) -> Sketch {
     };
     for line in body {
         let t = line.trim();
-        if t.starts_with("note") || t.starts_with("direction") || t.starts_with("classDef") || t.starts_with("class ") || t == "--" || t == "||" || t.starts_with("skinparam") || t.starts_with("hide") || t.starts_with("title") || t.starts_with("end note") {
+        if STATE_SKIP.iter().any(|k| t.starts_with(k)) || t == "--" || t == "||" {
             continue;
         }
         if t.starts_with('}') {
@@ -589,6 +607,239 @@ fn mindmap(body: &[String]) -> Sketch {
     sk
 }
 
+// ----- checking -----------------------------------------------------------------
+
+/// The first line of `text` the reader can't make sense of, as (line number from 1, what is
+/// wrong), for text typed by hand. `kind` is the diagram type the text must describe. The
+/// reader itself skips such lines without a word.
+pub fn check(text: &str, kind: &str) -> Option<(usize, String)> {
+    let ls = numbered(text);
+    let Some((at, header)) = ls.first() else {
+        return Some((text.lines().count().max(1), format!("Start with the diagram type: {}", header_for(kind))));
+    };
+    let h = header.trim();
+    let found = if h.starts_with("flowchart") || h.starts_with("graph") {
+        "Flowchart"
+    } else if h.starts_with("classDiagram") {
+        "Class Diagram"
+    } else if h.starts_with("sequenceDiagram") {
+        "Sequence Diagram"
+    } else if h.starts_with("stateDiagram") {
+        "State Machine Diagram"
+    } else if h.starts_with("erDiagram") {
+        "Entity Relationship Diagram"
+    } else if h.starts_with("mindmap") {
+        "Mind Map Diagram"
+    } else {
+        return Some((*at, format!("The first line names the diagram type: {}", header_for(kind))));
+    };
+    if found != kind {
+        return Some((*at, format!("This is a {}, so the first line stays {}", kind.to_lowercase(), header_for(kind))));
+    }
+    let body = &ls[1..];
+    match kind {
+        "Flowchart" => check_flowchart(body),
+        "Class Diagram" => check_class(body),
+        "Sequence Diagram" => check_sequence(body),
+        "State Machine Diagram" => check_state(body),
+        "Entity Relationship Diagram" => check_er(body),
+        _ => None,
+    }
+}
+
+/// The line a diagram type's text starts with.
+fn header_for(kind: &str) -> &'static str {
+    match kind {
+        "Class Diagram" => "classDiagram",
+        "Sequence Diagram" => "sequenceDiagram",
+        "State Machine Diagram" => "stateDiagram-v2",
+        "Entity Relationship Diagram" => "erDiagram",
+        "Mind Map Diagram" => "mindmap",
+        _ => "flowchart TD",
+    }
+}
+
+fn check_flowchart(body: &[(usize, String)]) -> Option<(usize, String)> {
+    for (at, line) in body {
+        for stmt in line.split(';') {
+            let t = stmt.trim();
+            if t.is_empty() || FLOW_SKIP.iter().any(|k| t == k.trim() || t.starts_with(k)) {
+                continue;
+            }
+            let s: Vec<char> = t.chars().collect();
+            let mut i = 0;
+            let (mut nodes, mut dangling) = (0, false);
+            loop {
+                let mut group = 0;
+                while node_ref(&s, &mut i).is_some() {
+                    group += 1;
+                    let mut j = i;
+                    while j < s.len() && s[j].is_whitespace() {
+                        j += 1;
+                    }
+                    if j < s.len() && s[j] == '&' {
+                        i = j + 1;
+                    } else {
+                        break;
+                    }
+                }
+                if group == 0 {
+                    break;
+                }
+                nodes += group;
+                dangling = link(&s, &mut i).is_some();
+                if !dangling {
+                    break;
+                }
+            }
+            while i < s.len() && s[i].is_whitespace() {
+                i += 1;
+            }
+            if dangling {
+                return Some((*at, "This arrow has nothing to point at yet".into()));
+            }
+            if nodes == 0 || i < s.len() {
+                return Some((*at, "Not a step or an arrow: write A[Text] or A --> B".into()));
+            }
+        }
+    }
+    None
+}
+
+fn check_class(body: &[(usize, String)]) -> Option<(usize, String)> {
+    let mut open: Option<usize> = None;
+    for (at, line) in body {
+        let t = line.trim();
+        if open.is_some() {
+            if t.starts_with('}') {
+                open = None;
+            }
+            continue;
+        }
+        if CLASS_SKIP.iter().any(|k| t.starts_with(k)) || t == "}" {
+            continue;
+        }
+        if t == "class" {
+            return Some((*at, "A class needs a name: class Name".into()));
+        }
+        if let Some(rest) = t.strip_prefix("class ") {
+            let rest = rest.trim();
+            if rest.trim_end_matches('{').trim().is_empty() {
+                return Some((*at, "A class needs a name: class Name".into()));
+            }
+            if rest.ends_with('{') {
+                open = Some(*at);
+            }
+            continue;
+        }
+        if t.starts_with("<<") {
+            match t.find(">>") {
+                Some(end) if !t[end + 2..].trim().is_empty() => continue,
+                _ => return Some((*at, "An annotation names its class: <<interface>> Name".into())),
+            }
+        }
+        if let Some((_, arrow, ..)) = split_relation(t) {
+            if class_arrow(&arrow).is_some() {
+                continue;
+            }
+            return Some((*at, format!("“{arrow}” isn't an arrow: try --|>, *--, o--, --> or ..>")));
+        }
+        match t.find(':') {
+            Some(c) if !t[..c].trim().is_empty() && !t[..c].trim().contains(char::is_whitespace) => continue,
+            _ => return Some((*at, "Not a class, a member or a relationship: write A --> B or A : +member".into())),
+        }
+    }
+    open.map(|at| (at, "This class's { is never closed with }".into()))
+}
+
+fn check_sequence(body: &[(usize, String)]) -> Option<(usize, String)> {
+    for (at, line) in body {
+        let t = line.trim();
+        let first = t.split_whitespace().next().unwrap_or("");
+        if first == "participant" || first == "actor" {
+            if t[first.len()..].trim().is_empty() {
+                return Some((*at, format!("Who is it? Write {first} Name")));
+            }
+            continue;
+        }
+        if SEQUENCE_SKIP.contains(&first) {
+            continue;
+        }
+        let head = t.split(':').next().unwrap_or(t);
+        let ends = SEQUENCE_ARROWS.iter().filter_map(|a| head.find(a)).min().map(|pos| {
+            let to = head[pos..].trim_start_matches(['-', '>', 'x', ')', '<']).trim_start_matches(['+', '-']).trim();
+            (head[..pos].trim().is_empty(), to.is_empty())
+        });
+        match ends {
+            Some((false, false)) => {}
+            Some(_) => return Some((*at, "A message needs both ends: Alice->>Bob: Hello".into())),
+            None => return Some((*at, "Not a message: write Alice->>Bob: Hello".into())),
+        }
+    }
+    None
+}
+
+/// Shared with PlantUML, like `state`.
+pub fn check_state(body: &[(usize, String)]) -> Option<(usize, String)> {
+    for (at, line) in body {
+        let t = line.trim();
+        if STATE_SKIP.iter().any(|k| t.starts_with(k)) || t == "--" || t == "||" || t.starts_with('}') {
+            continue;
+        }
+        if t == "state" {
+            return Some((*at, "A state needs a name: state Name".into()));
+        }
+        if let Some(rest) = t.strip_prefix("state ") {
+            if rest.trim().trim_end_matches('{').trim().is_empty() {
+                return Some((*at, "A state needs a name: state Name".into()));
+            }
+            continue;
+        }
+        if let Some(pos) = t.find("-->").or_else(|| t.find("->")) {
+            let alen = if t[pos..].starts_with("-->") { 3 } else { 2 };
+            let to = t[pos + alen..].split(':').next().unwrap_or("");
+            if t[..pos].trim().is_empty() || to.trim().is_empty() {
+                return Some((*at, "A transition needs both ends: Idle --> Busy".into()));
+            }
+            continue;
+        }
+        match t.find(':') {
+            Some(i) if !t[..i].trim().is_empty() && !t[..i].trim().contains(' ') => {}
+            _ => return Some((*at, "Not a state or a transition: write Idle --> Busy".into())),
+        }
+    }
+    None
+}
+
+fn check_er(body: &[(usize, String)]) -> Option<(usize, String)> {
+    let mut open: Option<usize> = None;
+    for (at, line) in body {
+        let t = line.trim();
+        if open.is_some() {
+            if t.starts_with('}') {
+                open = None;
+            } else if t.split_whitespace().count() < 2 {
+                return Some((*at, "A column has a type and a name: string title".into()));
+            }
+            continue;
+        }
+        if let Some(head) = t.strip_suffix('{') {
+            if head.trim().is_empty() {
+                return Some((*at, "An entity needs a name before {".into()));
+            }
+            open = Some(*at);
+            continue;
+        }
+        let main = t.split(':').next().unwrap_or(t);
+        let parts: Vec<&str> = main.split_whitespace().collect();
+        let relation = parts.len() == 3 && (parts[1].contains("--") || parts[1].contains("..")) && parts[1].len() >= 6;
+        if !relation && parts.len() != 1 {
+            return Some((*at, "Not an entity or a relationship: write BOOK ||--o{ LOAN : has".into()));
+        }
+    }
+    open.map(|at| (at, "This entity's { is never closed with }".into()))
+}
+
 // ----- export -------------------------------------------------------------------
 
 fn label(s: &str) -> String {
@@ -678,11 +929,6 @@ fn class_out(d: &Diagram, cat: &Catalog) -> String {
     let mut s = format!("---\ntitle: {}\n---\nclassDiagram\n", d.name.replace('\n', " "));
     for n in d.nodes.iter().filter(|n| cat.spec(&n.elem).shape() == Shape::Classifier) {
         let k = &id[&n.id];
-        if *k == n.name {
-            let _ = writeln!(s, "    class {k}");
-        } else {
-            let _ = writeln!(s, "    class {k}[\"{}\"]", label(&n.name));
-        }
         let ann = if n.elem == "InterfaceClass" {
             "interface".to_string()
         } else if n.elem == "Enumeration" {
@@ -690,11 +936,30 @@ fn class_out(d: &Diagram, cat: &Catalog) -> String {
         } else {
             n.stereotype.clone()
         };
+        let (attrs, ops) = members(&n.body);
+        let lines: Vec<&String> = attrs.iter().chain(&ops).collect();
+        // A class under its own name is written as one block; a member holding a brace, or a
+        // class with a label, takes a line for each part.
+        if *k == n.name && !(ann.is_empty() && lines.is_empty()) && lines.iter().all(|m| !m.contains(['{', '}'])) {
+            let _ = writeln!(s, "    class {k} {{");
+            if !ann.is_empty() {
+                let _ = writeln!(s, "        <<{ann}>>");
+            }
+            for m in lines {
+                let _ = writeln!(s, "        {m}");
+            }
+            s.push_str("    }\n");
+            continue;
+        }
+        if *k == n.name {
+            let _ = writeln!(s, "    class {k}");
+        } else {
+            let _ = writeln!(s, "    class {k}[\"{}\"]", label(&n.name));
+        }
         if !ann.is_empty() {
             let _ = writeln!(s, "    <<{ann}>> {k}");
         }
-        let (attrs, ops) = members(&n.body);
-        for m in attrs.iter().chain(&ops) {
+        for m in lines {
             let _ = writeln!(s, "    {k} : {m}");
         }
     }

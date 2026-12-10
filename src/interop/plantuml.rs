@@ -50,10 +50,16 @@ pub fn import(text: &str) -> Result<Vec<Sketch>, String> {
 
 /// Lines without comments, notes, skin parameters or titles.
 fn clean(body: &[String]) -> Vec<String> {
+    let numbered: Vec<(usize, String)> = body.iter().cloned().enumerate().collect();
+    clean_numbered(&numbered).into_iter().map(|(_, l)| l).collect()
+}
+
+/// The same, keeping the number each line came with.
+fn clean_numbered(body: &[(usize, String)]) -> Vec<(usize, String)> {
     let mut out = vec![];
     let mut in_note = false;
     let mut in_block_comment = false;
-    for l in body {
+    for (at, l) in body {
         let t = l.trim();
         if in_block_comment {
             in_block_comment = !t.contains("'/");
@@ -75,7 +81,7 @@ fn clean(body: &[String]) -> Vec<String> {
         if t.is_empty() || skip.iter().any(|s| t.starts_with(s)) {
             continue;
         }
-        out.push(l.clone());
+        out.push((*at, l.clone()));
     }
     out
 }
@@ -113,16 +119,50 @@ fn detect(start: &str, lines: &[String]) -> Kind {
 
 fn diagram(start: &str, body: &[String]) -> Sketch {
     let lines = clean(body);
-    match detect(start, &lines) {
-        Kind::Class => classes(&lines),
-        Kind::UseCase => things(&lines, "Use Case Diagram"),
-        Kind::Generic => things(&lines, ""),
-        Kind::Sequence => sequence(&lines),
-        Kind::Activity => activity(&lines),
-        Kind::State => mermaid::state(&lines, "State Machine Diagram"),
-        Kind::Er => er(&lines),
-        Kind::Mind => mind(&lines),
+    read(detect(start, &lines), &lines, "")
+}
+
+fn read(kind: Kind, lines: &[String], generic: &str) -> Sketch {
+    match kind {
+        Kind::Class => classes(lines),
+        Kind::UseCase => things(lines, "Use Case Diagram"),
+        Kind::Generic => things(lines, generic),
+        Kind::Sequence => sequence(lines),
+        Kind::Activity => activity(lines),
+        Kind::State => mermaid::state(lines, "State Machine Diagram"),
+        Kind::Er => er(lines),
+        Kind::Mind => mind(lines),
     }
+}
+
+/// How a diagram type is written, whatever its text looks like at the moment.
+fn kind_of(diagram_kind: &str) -> Kind {
+    match diagram_kind {
+        "Class Diagram" => Kind::Class,
+        "Use Case Diagram" => Kind::UseCase,
+        "Sequence Diagram" => Kind::Sequence,
+        "Activity Diagram" => Kind::Activity,
+        "State Machine Diagram" => Kind::State,
+        "Entity Relationship Diagram" => Kind::Er,
+        "Mind Map Diagram" => Kind::Mind,
+        _ => Kind::Generic,
+    }
+}
+
+/// The numbered lines between the first @start… and its @end…, or all of them without one.
+fn first_block(text: &str) -> Vec<(usize, String)> {
+    let all = text.lines().enumerate().map(|(i, l)| (i + 1, l.to_string()));
+    if !text.lines().any(|l| l.trim().starts_with("@start")) {
+        return all.collect();
+    }
+    all.skip_while(|(_, l)| !l.trim().starts_with("@start")).skip(1).take_while(|(_, l)| !l.trim().starts_with("@end")).collect()
+}
+
+/// Read the first diagram of `text` as a diagram of type `diagram_kind`, without guessing the
+/// type from the text (half-typed text would change its mind).
+pub fn import_as(text: &str, diagram_kind: &str) -> Sketch {
+    let lines: Vec<String> = clean_numbered(&first_block(text)).into_iter().map(|(_, l)| l).collect();
+    read(kind_of(diagram_kind), &lines, diagram_kind)
 }
 
 /// `keyword "Long name" as A <<stereo>> {` → (key, name, stereotype, opens a block).
@@ -178,6 +218,8 @@ fn classes(lines: &[String]) -> Sketch {
             if t.starts_with('}') {
                 open = None;
             } else {
+                // "{field}" and "{method}" only say which compartment a member belongs in.
+                let t = t.strip_prefix("{field}").or_else(|| t.strip_prefix("{method}")).unwrap_or(t).trim();
                 let line = if t.starts_with("==") || t.starts_with("..") || t.starts_with("__") { "--" } else { t };
                 bodies.entry(key).or_default().push(line.to_string());
             }
@@ -355,8 +397,7 @@ fn things(lines: &[String], kind: &str) -> Sketch {
 
 fn sequence(lines: &[String]) -> Sketch {
     let mut sk = Sketch::new("Sequence Diagram", "Sequence Diagram");
-    let words = ["participant", "actor", "boundary", "control", "entity", "database", "collections", "queue"];
-    let skip = ["activate", "deactivate", "destroy", "create", "alt", "else", "opt", "loop", "par", "break", "critical", "group", "end", "ref", "box", "return", "...", "|||", "==", "hnote", "rnote", "||"];
+    let (words, skip) = (SEQUENCE_WORDS, SEQUENCE_SKIP);
     for l in lines {
         let t = l.trim();
         let word = t.split_whitespace().next().unwrap_or("");
@@ -634,10 +675,198 @@ fn mind(lines: &[String]) -> Sketch {
     sk
 }
 
+// ----- checking -----------------------------------------------------------------
+
+/// The first line of `text` the reader can't make sense of, as (line number from 1, what is
+/// wrong), for text typed by hand that describes a diagram of type `diagram_kind`. The reader
+/// itself skips such lines without a word.
+pub fn check(text: &str, diagram_kind: &str) -> Option<(usize, String)> {
+    let kind = kind_of(diagram_kind);
+    let (start, end) = if kind == Kind::Mind { ("@startmindmap", "@endmindmap") } else { ("@startuml", "@enduml") };
+    let mut all = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty());
+    match all.next() {
+        Some((_, l)) if l.starts_with("@start") => {}
+        Some((at, _)) => return Some((at, format!("The first line is {start}"))),
+        None => return Some((text.lines().count().max(1), format!("Start with {start} and finish with {end}"))),
+    }
+    if !all.any(|(_, l)| l.starts_with("@end")) {
+        return Some((text.lines().count().max(1), format!("The last line is {end}")));
+    }
+    let lines = clean_numbered(&first_block(text));
+    match kind {
+        Kind::Class => check_classes(&lines),
+        Kind::UseCase | Kind::Generic => check_things(&lines),
+        Kind::Sequence => check_sequence(&lines),
+        Kind::State => mermaid::check_state(&lines),
+        Kind::Er => check_er(&lines),
+        Kind::Mind => lines.iter().find(|(_, l)| !l.trim().starts_with(['*', '+', '-', '#'])).map(|(at, _)| (*at, "Every line starts with stars: * Root, ** Branch".into())),
+        Kind::Activity => None,
+    }
+}
+
+const CLASS_WORDS: &[&str] = &["class", "struct", "record", "protocol", "interface", "enum", "abstract", "annotation", "entity"];
+
+fn check_classes(lines: &[(usize, String)]) -> Option<(usize, String)> {
+    let mut open: Option<usize> = None;
+    for (at, l) in lines {
+        let t = l.trim();
+        if open.is_some() {
+            if t.starts_with('}') {
+                open = None;
+            }
+            continue;
+        }
+        let word = t.split_whitespace().next().unwrap_or("");
+        if CLASS_WORDS.contains(&word) {
+            let mut rest = t[word.len()..].trim();
+            if word == "abstract" {
+                rest = rest.strip_prefix("class").unwrap_or(rest).trim();
+            }
+            let (key, _, _, opens) = declaration(rest);
+            if key.is_empty() {
+                return Some((*at, format!("It needs a name: {word} Name")));
+            }
+            if opens {
+                open = Some(*at);
+            }
+            continue;
+        }
+        if matches!(word, "package" | "namespace" | "together") || t == "}" {
+            continue;
+        }
+        if let Some((_, arrow, ..)) = split_relation(t) {
+            if class_arrow(&arrow).is_some() {
+                continue;
+            }
+        }
+        match t.find(':') {
+            Some(c) if !t[..c].trim().is_empty() && split_relation(t).is_none() => {}
+            _ => return Some((*at, "Not a class, a member or a relationship: write A --> B or A : member".into())),
+        }
+    }
+    open.map(|at| (at, "This class's { is never closed with }".into()))
+}
+
+fn check_things(lines: &[(usize, String)]) -> Option<(usize, String)> {
+    for (at, l) in lines {
+        let t = l.trim().trim_end_matches('{').trim();
+        if t.is_empty() || t == "}" {
+            continue;
+        }
+        let word = t.split_whitespace().next().unwrap_or("");
+        if KEYWORDS.iter().any(|(k, _)| *k == word) {
+            let rest = t[word.len()..].trim();
+            if rest.is_empty() {
+                return Some((*at, format!("It needs a name: {word} Name")));
+            }
+            if split_relation(rest).is_none() && !declaration(rest).0.is_empty() {
+                continue;
+            }
+        }
+        let bare = (t.starts_with('(') || t.starts_with(':') || t.starts_with('[')) && !t.contains("->");
+        if split_relation(t).is_none() && !bare {
+            return Some((*at, "Not a shape or a connector: write actor Name, or A --> B".into()));
+        }
+    }
+    None
+}
+
+const SEQUENCE_WORDS: &[&str] = &["participant", "actor", "boundary", "control", "entity", "database", "collections", "queue"];
+const SEQUENCE_SKIP: &[&str] = &["activate", "deactivate", "destroy", "create", "alt", "else", "opt", "loop", "par", "break", "critical", "group", "end", "ref", "box", "return", "...", "|||", "==", "hnote", "rnote", "||"];
+
+fn check_sequence(lines: &[(usize, String)]) -> Option<(usize, String)> {
+    for (at, l) in lines {
+        let t = l.trim();
+        let word = t.split_whitespace().next().unwrap_or("");
+        if SEQUENCE_WORDS.contains(&word) {
+            if declaration(&t[word.len()..]).0.is_empty() {
+                return Some((*at, format!("Who is it? Write {word} Name")));
+            }
+            continue;
+        }
+        if SEQUENCE_SKIP.iter().any(|s| t.starts_with(s)) {
+            continue;
+        }
+        let main: Vec<char> = t.split(':').next().unwrap_or(t).chars().collect();
+        let Some(pos) = main.iter().position(|c| *c == '-' || *c == '<') else {
+            return Some((*at, "Not a message: write Alice -> Bob : Hello".into()));
+        };
+        let mut end = pos;
+        while end < main.len() && matches!(main[end], '-' | '>' | '<' | '/' | '\\') {
+            end += 1;
+        }
+        let arrow: String = main[pos..end].iter().collect();
+        let (a, b): (String, String) = (main[..pos].iter().collect(), main[end..].iter().collect());
+        if !(arrow.contains('>') || arrow.contains('<')) || unquote(&a).is_empty() || unquote(b.trim_start_matches(['+', '-', '*', '!', 'x', 'o'])).is_empty() {
+            return Some((*at, "A message needs an arrow and both ends: Alice -> Bob : Hello".into()));
+        }
+    }
+    None
+}
+
+fn check_er(lines: &[(usize, String)]) -> Option<(usize, String)> {
+    let mut open: Option<usize> = None;
+    for (at, l) in lines {
+        let t = l.trim();
+        if open.is_some() {
+            if t.starts_with('}') {
+                open = None;
+            }
+            continue;
+        }
+        let word = t.split_whitespace().next().unwrap_or("");
+        if matches!(word, "entity" | "class" | "table") {
+            let (key, _, _, opens) = declaration(&t[word.len()..]);
+            if key.is_empty() {
+                return Some((*at, "An entity needs a name: entity Name".into()));
+            }
+            if opens {
+                open = Some(*at);
+            }
+            continue;
+        }
+        let parts: Vec<&str> = t.split(':').next().unwrap_or(t).split_whitespace().collect();
+        if !(parts.len() == 3 && parts[1].len() >= 4 && (parts[1].contains("--") || parts[1].contains(".."))) {
+            return Some((*at, "Not an entity or a relationship: write Book ||--o{ Loan".into()));
+        }
+    }
+    open.map(|at| (at, "This entity's { is never closed with }".into()))
+}
+
 // ----- export -------------------------------------------------------------------
 
-fn alias(n: &Node) -> String {
-    format!("N{}", n.id)
+/// A name that can stand for its shape as it is: one plain word that PlantUML doesn't read as
+/// a keyword.
+fn plain(name: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "class", "interface", "abstract", "enum", "entity", "state", "participant", "note", "title", "end", "as", "start", "stop", "if", "else", "while", "repeat",
+        "fork", "hide", "show", "skinparam", "legend", "header", "footer", "left", "right", "top", "together", "namespace", "return", "activate", "deactivate",
+        "table", "struct", "record", "protocol", "annotation", "alt", "opt", "loop", "par", "group", "box", "ref", "create", "destroy", "scale", "set", "newpage",
+    ];
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !WORDS.contains(&name.to_ascii_lowercase().as_str())
+        && !KEYWORDS.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+}
+
+/// What each shape is called in the text: its own name when that is one plain word no other
+/// shape has, otherwise a made-up alias.
+fn ids(d: &Diagram) -> HashMap<u64, String> {
+    let mut count: HashMap<&str, u32> = HashMap::new();
+    for n in &d.nodes {
+        *count.entry(n.name.as_str()).or_default() += 1;
+    }
+    d.nodes.iter().map(|n| (n.id, if plain(&n.name) && count[n.name.as_str()] == 1 { n.name.clone() } else { format!("N{}", n.id) })).collect()
+}
+
+/// A shape where it is introduced: `Name`, or `"Long name" as N12`.
+fn declared(name: &str, id: &str) -> String {
+    if name == id {
+        id.to_string()
+    } else {
+        format!("{} as {id}", quoted(&one_line(name)))
+    }
 }
 
 fn one_line(s: &str) -> String {
@@ -660,6 +889,7 @@ pub fn export(d: &Diagram, cat: &Catalog) -> String {
 }
 
 fn class_out(d: &Diagram, cat: &Catalog) -> String {
+    let id = ids(d);
     let mut s = String::new();
     let is_class = |n: &Node| cat.spec(&n.elem).shape() == Shape::Classifier;
     for n in d.nodes.iter().filter(|n| is_class(n)) {
@@ -671,19 +901,20 @@ fn class_out(d: &Diagram, cat: &Catalog) -> String {
         };
         let stereo = if n.stereotype.is_empty() || n.stereotype == "abstract" { String::new() } else { format!(" <<{}>>", n.stereotype) };
         let (attrs, ops) = members(&n.body);
-        let _ = write!(s, "{word} {} as {}{stereo}", quoted(&one_line(&n.name)), alias(n));
+        let _ = write!(s, "{word} {}{stereo}", declared(&n.name, &id[&n.id]));
         if attrs.is_empty() && ops.is_empty() {
             s.push('\n');
         } else {
             s.push_str(" {\n");
+            // PlantUML sorts members by their brackets; a marker is only needed against that.
             for a in &attrs {
-                let _ = writeln!(s, "  {{field}} {a}");
+                let _ = writeln!(s, "  {}{a}", if a.contains('(') { "{field} " } else { "" });
             }
             if !ops.is_empty() {
                 s.push_str("  --\n");
             }
             for o in &ops {
-                let _ = writeln!(s, "  {{method}} {o}");
+                let _ = writeln!(s, "  {}{o}", if o.contains('(') { "" } else { "{method} " });
             }
             s.push_str("}\n");
         }
@@ -696,12 +927,13 @@ fn class_out(d: &Diagram, cat: &Catalog) -> String {
         let fl = if e.from_label.is_empty() { String::new() } else { format!(" {}", quoted(&e.from_label)) };
         let tl = if e.to_label.is_empty() { String::new() } else { format!("{} ", quoted(&e.to_label)) };
         let name = if e.name.is_empty() { String::new() } else { format!(" : {}", one_line(&e.name)) };
-        let _ = writeln!(s, "{}{fl} {} {tl}{}{name}", alias(a), class_arrow_text(Rel::of(&e.elem, cat)), alias(b));
+        let _ = writeln!(s, "{}{fl} {} {tl}{}{name}", id[&a.id], class_arrow_text(Rel::of(&e.elem, cat)), id[&b.id]);
     }
     s
 }
 
 fn generic_out(d: &Diagram, cat: &Catalog, use_case: bool) -> String {
+    let id = ids(d);
     let mut s = String::new();
     for n in &d.nodes {
         let spec = cat.spec(&n.elem);
@@ -719,7 +951,7 @@ fn generic_out(d: &Diagram, cat: &Catalog, use_case: bool) -> String {
         };
         let name = if n.name.is_empty() { spec.label.clone() } else { n.name.clone() };
         let stereo = if n.stereotype.is_empty() { String::new() } else { format!(" <<{}>>", n.stereotype) };
-        let _ = writeln!(s, "{word} {} as {}{stereo}{}", quoted(&one_line(&name)), alias(n), if word == "package" { " {\n}" } else { "" });
+        let _ = writeln!(s, "{word} {}{stereo}{}", declared(&name, &id[&n.id]), if word == "package" { " {\n}" } else { "" });
     }
     for e in &d.edges {
         let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
@@ -730,28 +962,30 @@ fn generic_out(d: &Diagram, cat: &Catalog, use_case: bool) -> String {
             _ => (class_arrow_text(rel), one_line(&e.name)),
         };
         let label = if label.is_empty() { String::new() } else { format!(" : {label}") };
-        let _ = writeln!(s, "{} {arrow} {}{label}", alias(a), alias(b));
+        let _ = writeln!(s, "{} {arrow} {}{label}", id[&a.id], id[&b.id]);
     }
     s
 }
 
 fn sequence_out(d: &Diagram, cat: &Catalog) -> String {
+    let id = ids(d);
     let mut s = String::new();
     let mut people: Vec<&Node> = d.nodes.iter().filter(|n| crate::shapes::is_lifeline(cat.spec(&n.elem).shape()) || d.edges.iter().any(|e| e.from == n.id || e.to == n.id)).collect();
     people.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
     for n in &people {
         let word = if n.stereotype == "actor" || n.elem.contains("Actor") { "actor" } else { "participant" };
-        let _ = writeln!(s, "{word} {} as {}", quoted(&one_line(&n.name)), alias(n));
+        let _ = writeln!(s, "{word} {}", declared(&n.name, &id[&n.id]));
     }
     for e in &d.edges {
         let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
         let arrow = if e.elem.contains("Return") || Rel::of(&e.elem, cat) == Rel::Dependency { "-->" } else { "->" };
-        let _ = writeln!(s, "{} {arrow} {} : {}", alias(a), alias(b), one_line(&e.name));
+        let _ = writeln!(s, "{} {arrow} {} : {}", id[&a.id], id[&b.id], one_line(&e.name));
     }
     s
 }
 
 fn state_out(d: &Diagram, cat: &Catalog) -> String {
+    let id = ids(d);
     let mut s = String::new();
     let point = |n: &Node| matches!(cat.spec(&n.elem).shape(), Shape::InitialDot | Shape::Bullseye);
     for n in d.nodes.iter().filter(|n| !point(n)) {
@@ -762,18 +996,18 @@ fn state_out(d: &Diagram, cat: &Catalog) -> String {
             _ => "",
         };
         if tag.is_empty() {
-            let _ = writeln!(s, "state {} as {}", quoted(&one_line(&n.name)), alias(n));
+            let _ = writeln!(s, "state {}", declared(&n.name, &id[&n.id]));
         } else {
-            let _ = writeln!(s, "state {}{tag}", alias(n));
+            let _ = writeln!(s, "state N{}{tag}", n.id);
         }
         for l in n.body.lines().filter(|l| !l.trim().is_empty() && l.trim() != "--") {
-            let _ = writeln!(s, "{} : {}", alias(n), l.trim());
+            let _ = writeln!(s, "{} : {}", id[&n.id], l.trim());
         }
     }
     for e in &d.edges {
         let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else { continue };
-        let fa = if point(a) { "[*]".to_string() } else { alias(a) };
-        let fb = if point(b) { "[*]".to_string() } else { alias(b) };
+        let end = |n: &Node| if point(n) { "[*]".to_string() } else if matches!(n.elem.as_str(), "Choice" | "Junction" | "Fork" | "Join") { format!("N{}", n.id) } else { id[&n.id].clone() };
+        let (fa, fb) = (end(a), end(b));
         let name = if e.name.is_empty() { String::new() } else { format!(" : {}", one_line(&e.name)) };
         let _ = writeln!(s, "{fa} --> {fb}{name}");
     }
@@ -781,9 +1015,10 @@ fn state_out(d: &Diagram, cat: &Catalog) -> String {
 }
 
 fn er_out(d: &Diagram) -> String {
+    let id = ids(d);
     let mut s = String::new();
     for n in &d.nodes {
-        let _ = writeln!(s, "entity {} as {} {{", quoted(&one_line(&n.name)), alias(n));
+        let _ = writeln!(s, "entity {} {{", declared(&n.name, &id[&n.id]));
         for l in n.body.lines().map(str::trim).filter(|l| !l.is_empty() && *l != "--") {
             let pk = l.contains("PK");
             let l = l.replace(" PK", "");
@@ -800,7 +1035,7 @@ fn er_out(d: &Diagram) -> String {
             _ => "||--||",
         };
         let name = if e.name.is_empty() { String::new() } else { format!(" : {}", one_line(&e.name)) };
-        let _ = writeln!(s, "{} {rel} {}{name}", alias(a), alias(b));
+        let _ = writeln!(s, "{} {rel} {}{name}", id[&a.id], id[&b.id]);
     }
     s
 }

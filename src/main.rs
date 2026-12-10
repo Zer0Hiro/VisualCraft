@@ -22,6 +22,7 @@ fn main() -> eframe::Result<()> {
     let mut diagram: Option<String> = None;
     let mut dark = false;
     let mut find: Option<String> = None;
+    let mut text_pane: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -29,8 +30,9 @@ fn main() -> eframe::Result<()> {
             "--diagram" => diagram = args.next(),
             "--dark" => dark = true,
             "--find" => find = args.next(),
+            "--text-pane" => text_pane = args.next(),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--screenshot out.png]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--find TEXT] [--text-pane mermaid|plantuml] [--screenshot out.png]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -62,6 +64,9 @@ fn main() -> eframe::Result<()> {
         }
         if let Some(text) = &find {
             app.open_find(text);
+        }
+        if let Some(lang) = &text_pane {
+            app.open_text_pane(lang);
         }
         app.pinch = pinch::start(cc);
         app.start_update_check(&cc.egui_ctx);

@@ -8,7 +8,7 @@
 
 One small binary. No Java, no account, no internet needed.
 
-[![Release](https://img.shields.io/badge/release-v0.6.0--beta.2-orange)](https://github.com/Zer0Hiro/VisualCraft/releases)
+[![Release](https://img.shields.io/badge/release-v0.7.0-teal)](https://github.com/Zer0Hiro/VisualCraft/releases)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![UI: egui](https://img.shields.io/badge/UI-egui-2b6cb0)](https://github.com/emilk/egui)
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86-0078d4)](https://github.com/Zer0Hiro/VisualCraft/releases)
@@ -49,6 +49,10 @@ One small binary. No Java, no account, no internet needed.
 - **Connector styles**: Rectilinear, Oblique, Curve, Round Oblique and Round Rectilinear.
 - **Sequence diagrams** with message types such as call, return, create, destroy and self message.
 - **Undo and redo**, copy, cut, paste, duplicate and select all.
+- **Alignment guides**: lines appear while dragging when a shape lines up with, or is evenly spaced from, its neighbours, and it snaps there (hold `Alt` to drop it freely).
+- **Minimap**: a small overview in the corner of big diagrams; click or drag it to move around.
+- **Live text editor** (`Ctrl T`): write Mermaid or PlantUML beside the canvas and watch the diagram follow, or edit the diagram and watch the text change.
+- **Search** (`Ctrl F`): find classes, attributes, operations, descriptions and connector labels across every diagram.
 - **Linked diagrams**: any shape can open another diagram (a package its class diagram, a use case its activity...). Click the small badge on the shape to open it, and go back with `Alt ←`.
 
 ### 🧾 Properties panel
@@ -159,6 +163,7 @@ Each release has a `SHA256SUMS.txt` to check your download against.
 | Save | `Ctrl S` |
 | Save as | `Ctrl Shift S` |
 | Find in all diagrams | `Ctrl F` |
+| Live text editor | `Ctrl T` |
 | Hide or show the sidebar | `Ctrl B` |
 | Hide or show the properties panel | `Ctrl Alt B` |
 | Zoom in / out | `Ctrl +` / `Ctrl -` |
@@ -195,12 +200,19 @@ Each release has a `SHA256SUMS.txt` to check your download against.
 | `.vpp` projects (also supported) | `.vpp` | ✅ | ✅ all diagrams |
 | PNG image | `.png` | | ✅ |
 | SVG image | `.svg` | | ✅ |
+| PDF document | `.pdf` | | ✅ |
+| SQL schema | `.sql`, `.ddl` | ✅ | |
+| Java, Python, TypeScript source | `.java`, `.py`, `.ts`, `.tsx` | ✅ | ✅ starter code |
+
+- **From code**: File > Import from code reads a Java, Python or TypeScript file or a whole folder and draws its class diagram; File > Export to code turns a class diagram into starter code.
+- **From SQL**: open a `.sql` file with `CREATE TABLE` statements to get an ER diagram with its keys and relations.
+- **PDF**: File > Export > PDF saves the current diagram or every diagram in one PDF, with real, selectable text.
 
 Files are recognised by their content first, then by their extension. Text formats such as Mermaid, PlantUML and DOT carry no positions, so VisualCraft lays their shapes out for you when it opens them.
 
-## 🧪 Beta
+## 🧪 Status
 
-VisualCraft is in beta: the current version is **v0.6.0-beta.2**, a pre-release. Found a problem or miss a feature? [Open an issue](https://github.com/Zer0Hiro/VisualCraft/issues).
+The current version is **v0.7.0**. Found a problem or miss a feature? [Open an issue](https://github.com/Zer0Hiro/VisualCraft/issues).
 
 <div align="center">
 <br>

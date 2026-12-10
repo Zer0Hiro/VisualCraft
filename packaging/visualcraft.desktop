@@ -6,5 +6,6 @@ Comment=Draw UML, BPMN, flowcharts and more
 Exec=visualcraft %f
 Icon=visualcraft
 Terminal=false
+StartupWMClass=visualcraft
 Categories=Graphics;Development;
 Keywords=UML;diagram;BPMN;flowchart;class;sequence;

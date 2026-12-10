@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="packaging/icons/visualcraft-128.png" width="96" height="96" alt="VisualCraft icon">
+
 # VisualCraft
 
 **A fast, native diagram editor for UML, BPMN, flowcharts and more.**

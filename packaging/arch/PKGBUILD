@@ -28,5 +28,8 @@ package() {
   install -Dm755 target/release/visualcraft "$pkgdir/usr/bin/visualcraft"
   install -Dm644 packaging/visualcraft.desktop "$pkgdir/usr/share/applications/visualcraft.desktop"
   install -Dm644 packaging/visualcraft.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/visualcraft.svg"
+  for s in 16 32 48 64 128 256 512; do
+    install -Dm644 "packaging/icons/visualcraft-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/visualcraft.png"
+  done
   install -Dm644 README.md "$pkgdir/usr/share/doc/visualcraft/README.md"
 }

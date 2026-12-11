@@ -5383,6 +5383,7 @@ mod tests {
         assert_eq!(sheet("zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
         assert_eq!(sheet("wheel_zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
         assert_eq!(sheet("zoom_round_decimals").as_f64().unwrap(), 2.0);
+        assert_eq!(sheet("title_update_on_change_only").as_bool(), Some(true));
         assert_eq!(whole_percent(1.234), 1.23);
         assert_eq!(whole_percent(0.968 + ZOOM_STEP), 1.07);
         assert_eq!(sheet("wheel_scroll_px").as_f64().unwrap() as f32, WHEEL_LINE_PX);

@@ -87,11 +87,13 @@ fn main() -> eframe::Result<()> {
             "--settings" => settings = true,
             "--pdf" => pdf_out = args.next().map(PathBuf::from),
             "--all-diagrams" => all_diagrams = true,
-            "--page" => match args.next().as_deref().map(str::to_ascii_lowercase).as_deref() {
-                Some("a4") => page = pdf::PageSize::A4,
-                Some("letter") => page = pdf::PageSize::Letter,
-                _ => page = pdf::PageSize::Fit,
-            },
+            "--page" => {
+                page = match args.next().as_deref().map(str::to_ascii_lowercase).as_deref() {
+                    Some("a4") => pdf::PageSize::A4,
+                    Some("letter") => pdf::PageSize::Letter,
+                    _ => pdf::PageSize::Fit,
+                }
+            }
             "--zoom" => zoom = args.next().and_then(|z| z.parse().ok()),
             "--text-pane" => text_pane = args.next(),
             "--select" => select = args.next(),

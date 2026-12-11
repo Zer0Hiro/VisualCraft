@@ -178,10 +178,10 @@ stop
 
 /// Move each shape to where `at` says (by shape and position in the list), keeping its size.
 fn place(d: &mut Diagram, at: impl Fn(&Node, usize) -> Option<(f32, f32)>) {
-    for i in 0..d.nodes.len() {
-        if let Some((x, y)) = at(&d.nodes[i], i) {
-            d.nodes[i].rect[0] = x;
-            d.nodes[i].rect[1] = y;
+    for (i, n) in d.nodes.iter_mut().enumerate() {
+        if let Some((x, y)) = at(n, i) {
+            n.rect[0] = x;
+            n.rect[1] = y;
         }
     }
 }
@@ -227,8 +227,7 @@ pub fn sample_project(cat: &Catalog) -> Project {
     b.finish();
 
     let mut b = Builder::new(&mut p, cat, "Checkout process", "BPMN Business Process");
-    let pool = b.node("HorizontalBPPool", "Online shop", 40.0, 40.0, None, Some((900.0, 200.0)));
-    let _ = pool;
+    b.node("HorizontalBPPool", "Online shop", 40.0, 40.0, None, Some((900.0, 200.0)));
     let start = b.node("BPStartEvent", "Cart ready", 110.0, 122.0, None, None);
     let pay = b.node("BPTask", "Take payment", 210.0, 110.0, None, Some((130.0, 60.0)));
     let gw = b.node("DataBasedXORBPGateway", "Paid?", 400.0, 118.0, None, None);
@@ -244,8 +243,7 @@ pub fn sample_project(cat: &Catalog) -> Project {
     b.finish();
 
     let mut b = Builder::new(&mut p, cat, "Shopper use cases", "Use Case Diagram");
-    let sys = b.node("System", "Online shop", 220.0, 40.0, None, Some((340.0, 300.0)));
-    let _ = sys;
+    b.node("System", "Online shop", 220.0, 40.0, None, Some((340.0, 300.0)));
     let shopper = b.node("Actor", "Shopper", 80.0, 140.0, None, None);
     let browse = b.node("UseCase", "Browse catalog", 320.0, 80.0, None, None);
     let buy = b.node("UseCase", "Buy products", 320.0, 180.0, None, None);

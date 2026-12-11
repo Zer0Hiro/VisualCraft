@@ -210,7 +210,6 @@ fn strip_marks(s: &str) -> String {
 fn classes(lines: &[String]) -> Sketch {
     let mut sk = Sketch::new("Class Diagram", "Class Diagram");
     let mut open: Option<String> = None;
-    let mut depth = 0;
     let mut bodies: HashMap<String, Vec<String>> = HashMap::new();
     for l in lines {
         let t = l.trim();
@@ -249,14 +248,7 @@ fn classes(lines: &[String]) -> Sketch {
             }
             continue;
         }
-        if word == "package" || word == "namespace" || word == "together" {
-            if t.ends_with('{') {
-                depth += 1;
-            }
-            continue;
-        }
-        if t == "}" {
-            depth = (depth as i32 - 1).max(0) as usize;
+        if matches!(word, "package" | "namespace" | "together") || t == "}" {
             continue;
         }
         if let Some((l, arrow, r, label, lm, rm)) = split_relation(t) {
@@ -397,18 +389,17 @@ fn things(lines: &[String], kind: &str) -> Sketch {
 
 fn sequence(lines: &[String]) -> Sketch {
     let mut sk = Sketch::new("Sequence Diagram", "Sequence Diagram");
-    let (words, skip) = (SEQUENCE_WORDS, SEQUENCE_SKIP);
     for l in lines {
         let t = l.trim();
         let word = t.split_whitespace().next().unwrap_or("");
-        if words.contains(&word) {
+        if SEQUENCE_WORDS.contains(&word) {
             let (key, name, stereo, _) = declaration(&t[word.len()..]);
             let n = sk.node(&key, "InteractionLifeLine");
             n.name = name;
             n.stereotype = if word == "participant" { stereo } else { word.to_string() };
             continue;
         }
-        if skip.iter().any(|s| t.starts_with(s)) {
+        if SEQUENCE_SKIP.iter().any(|s| t.starts_with(s)) {
             continue;
         }
         let (main, text) = match t.find(':') {
@@ -525,7 +516,7 @@ fn activity(lines: &[String]) -> Sketch {
             label = branch_label(t, "then");
             prev = Some(k.clone());
             stack.push(Frame::If(k, vec![]));
-        } else if low.starts_with("elseif") || low.starts_with("else if") || low.starts_with("else") {
+        } else if low.starts_with("else") {
             if let Some(Frame::If(d, ends)) = stack.last_mut() {
                 ends.extend(prev.take());
                 prev = Some(d.clone());
@@ -667,8 +658,7 @@ fn mind(lines: &[String]) -> Sketch {
             stack.pop();
         }
         if let Some((_, p)) = stack.last() {
-            let p = p.clone();
-            sk.edge("MindConnector", &p, &key, "");
+            sk.edge("MindConnector", p, &key, "");
         }
         stack.push((depth, key));
     }

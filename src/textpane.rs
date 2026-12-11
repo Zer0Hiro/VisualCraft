@@ -556,7 +556,7 @@ fn arrow_at(b: &[u8], i: usize) -> Option<usize> {
     if !line_starts(j) || (at(j) == b'-' && at(j + 1) == b'x' && word(at(j + 2))) {
         return None;
     }
-    while matches!(at(j), b'-' | b'.' | b'=') && j < b.len() {
+    while matches!(at(j), b'-' | b'.' | b'=') {
         j += 1;
     }
     // The end by the second shape.

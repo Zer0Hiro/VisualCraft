@@ -331,9 +331,8 @@ impl<'de> serde::Deserialize<'de> for Keymap {
                 continue;
             }
             let mut m = Modifiers::NONE;
-            let mut parts: Vec<&str> = t.split('+').collect();
-            let Some(name) = parts.pop() else { continue };
-            for p in parts {
+            let (mods, name) = t.rsplit_once('+').unwrap_or(("", t));
+            for p in mods.split('+') {
                 match p {
                     "cmd" => m = m | Modifiers::COMMAND,
                     "alt" => m.alt = true,

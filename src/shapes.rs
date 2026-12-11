@@ -495,8 +495,8 @@ pub fn outline(shape: Shape, r: Rect) -> Vec<Prim> {
             }
         }
         ActorLifeline => {
-            // A stick figure in the top 50 units, then the dashed lifeline down the rest.
-            let fig = egui_rect(pos2(c.x - 12.0, r.top()), pos2(c.x + 12.0, r.top() + (ACTOR_HEAD).min(h)));
+            // A stick figure in the top ACTOR_HEAD units, then the dashed lifeline down the rest.
+            let fig = egui_rect(pos2(c.x - 12.0, r.top()), pos2(c.x + 12.0, r.top() + ACTOR_HEAD.min(h)));
             let s = fig.width() / 2.0;
             let head_c = pos2(c.x, fig.top() + s * 0.6);
             v.push(Prim::poly(ellipse_pts(head_c, vec2(s * 0.55, s * 0.55), 24), Body));
@@ -598,12 +598,12 @@ pub fn label_at(shape: Shape) -> LabelAt {
     }
 }
 
-/// Small shapes whose label goes below should still get one when they are big diamonds.
+/// Small diamonds and circles have no room for their name inside: it goes below.
 pub fn label_at_sized(shape: Shape, size: Vec2) -> LabelAt {
     if shape == Shape::Diamond && size.x < 50.0 {
         return LabelAt::Below;
     }
-    if (shape == Shape::Circle) && size.x < 40.0 {
+    if shape == Shape::Circle && size.x < 40.0 {
         return LabelAt::Below;
     }
     label_at(shape)

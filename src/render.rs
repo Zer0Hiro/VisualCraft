@@ -380,9 +380,7 @@ fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let (mut ca, mut cb) = (ra.center(), rb.center());
     if shapes::is_lifeline(sa) && shapes::is_lifeline(sb) {
         let y = message_y(d, e, cat).unwrap_or(ra.top() + 70.0);
-        ca = pos2(ra.center().x, y);
-        cb = pos2(rb.center().x, y);
-        return Some(vec![ca, cb]);
+        return Some(vec![pos2(ra.center().x, y), pos2(rb.center().x, y)]);
     }
     if shapes::is_lifeline(sa) {
         ca = pos2(ra.center().x, rb.center().y.clamp(ra.top() + 50.0, ra.bottom()));
@@ -574,9 +572,9 @@ pub fn paint<'a>(painter: &Painter, items: impl IntoIterator<Item = &'a Item>, v
                 }
                 if let Some((w, c, dash)) = stroke {
                     let st = Stroke::new((w * z).max(0.6), *c);
-                    let mut line = sp.clone();
+                    let mut line = sp;
                     if *closed {
-                        line.push(sp[0]);
+                        line.push(line[0]);
                     }
                     match dash {
                         Dash::Solid => {

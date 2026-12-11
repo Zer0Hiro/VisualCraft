@@ -8,7 +8,6 @@ use crate::render::{self, View};
 use eframe::egui::{self, vec2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use std::collections::HashMap;
 
-/// The same teal as the selection.
 /// The most room the miniature takes, in screen points.
 const MAX_SIZE: Vec2 = vec2(208.0, 140.0);
 /// A long thin diagram still gets a panel at least this big.

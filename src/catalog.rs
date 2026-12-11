@@ -317,7 +317,6 @@ pub fn label_for(id: &str) -> String {
         }
     }
     for (from, to) in [
-        ("BPMN", "BPMN"),
         ("BMMRelationship", ""),
         ("BMM", ""),
         ("BP", ""),
@@ -330,9 +329,7 @@ pub fn label_for(id: &str) -> String {
         ("OR", "Or"),
         ("UI", ""),
     ] {
-        if from != to {
-            s = s.replace(from, to);
-        }
+        s = s.replace(from, to);
     }
     let mut out = String::new();
     let chars: Vec<char> = s.chars().collect();
@@ -442,7 +439,7 @@ fn is_edge(n: &str) -> bool {
             "Connector", "Trace", "Refine", "Satisfy", "Verify", "Allocate", "Copy", "Permission",
             "Substitution", "Manifestation", "Instantiation", "Binding", "Represents",
             "Triggering", "Serving", "Assignment", "Influence", "UsedBy", "Participation",
-            "OnPart", "Conform", "Serving",
+            "OnPart", "Conform",
         ],
     )
 }
@@ -518,7 +515,7 @@ fn edge_style(n: &str) -> EdgeStyle {
         n,
         &[
             "Association", "OCLine", "WFDLine", "MindConnector", "BSConnector", "AttributeLink",
-            "Participation", "StructuredConnector", "BindingConnector", "GenericConnector",
+            "Participation", "StructuredConnector", "GenericConnector",
             "ConversationLink", "Network", "CommunicationPath", "Channel", "Path", "Anchor",
             "Link",
         ],
@@ -526,7 +523,7 @@ fn edge_style(n: &str) -> EdgeStyle {
     {
         return s(Line::Solid, None, None);
     }
-    if has(n, &["Flow", "Transition", "Triggering", "Message", "Mind", "Directional", "Dependency"])
+    if has(n, &["Flow", "Transition", "Triggering", "Message", "Mind", "Directional"])
     {
         return s(Line::Solid, Filled, None);
     }
@@ -771,9 +768,6 @@ fn node_shape(n: &str) -> Shape {
         if n.contains("Artifact") {
             return Note;
         }
-        if has(n, &["Interface"]) {
-            return Rect;
-        }
         return Rect;
     }
     if n.starts_with("C4model") {
@@ -824,12 +818,6 @@ fn node_shape(n: &str) -> Shape {
             return Octagon;
         }
         return RoundRect;
-    }
-    if n.ends_with("Node") || n == "ObjectNode" {
-        return Rect;
-    }
-    if n == "FactType" || n == "NARY" {
-        return Rect;
     }
     Rect
 }

@@ -194,11 +194,10 @@ const FLOW_SKIP: &[&str] = &["subgraph", "end", "direction", "classDef", "class 
 
 fn flowchart(body: &[String]) -> Sketch {
     let mut sk = Sketch::new("Flowchart", "Flowchart");
-    const SKIP: &[&str] = FLOW_SKIP;
     for line in body {
         for stmt in line.split(';') {
             let t = stmt.trim();
-            if t.is_empty() || SKIP.iter().any(|k| t == k.trim() || t.starts_with(k)) {
+            if t.is_empty() || FLOW_SKIP.iter().any(|k| t == k.trim() || t.starts_with(k)) {
                 continue;
             }
             let s: Vec<char> = t.chars().collect();
@@ -358,7 +357,6 @@ const SEQUENCE_ARROWS: &[&str] = &["->>", "-->>", "->", "-->", "-x", "--x", "-)"
 
 fn sequence(body: &[String]) -> Sketch {
     let mut sk = Sketch::new("Sequence Diagram", "Sequence Diagram");
-    const SKIP: &[&str] = SEQUENCE_SKIP;
     for line in body {
         let t = line.trim();
         let first = t.split_whitespace().next().unwrap_or("");
@@ -375,7 +373,7 @@ fn sequence(body: &[String]) -> Sketch {
             }
             continue;
         }
-        if SKIP.contains(&first) {
+        if SEQUENCE_SKIP.contains(&first) {
             continue;
         }
         let (head, text) = match t.find(':') {
@@ -599,8 +597,7 @@ fn mindmap(body: &[String]) -> Sketch {
             stack.pop();
         }
         if let Some((_, parent)) = stack.last() {
-            let parent = parent.clone();
-            sk.edge("MindConnector", &parent, &key, "");
+            sk.edge("MindConnector", parent, &key, "");
         }
         stack.push((indent, key));
     }

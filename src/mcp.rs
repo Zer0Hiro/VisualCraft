@@ -5,9 +5,10 @@
 //! project file given by its path: it is read, changed and written back in one call, so the app
 //! shows the result the next time the file is opened.
 
+use crate::app::GRID;
 use crate::catalog::{Catalog, Shape};
 use crate::interop::{self, Format};
-use crate::model::{Diagram, Edge, Node, Project};
+use crate::model::{self, Diagram, Edge, Node, Project};
 use crate::{layout, pdf, render, shapes};
 use eframe::egui::{pos2, Color32};
 use serde_json::{json, Map, Value};
@@ -17,8 +18,6 @@ use std::path::{Path, PathBuf};
 
 /// The protocol version answered when the client doesn't name one.
 const PROTOCOL: &str = "2025-06-18";
-/// The grid new shapes and laid-out shapes snap to, as in the app.
-const GRID: f32 = 10.0;
 /// The room left between a new shape and the shapes already there.
 const GAP: f32 = 40.0;
 
@@ -189,7 +188,7 @@ fn call(cat: &Catalog, name: &str, a: &Value) -> Result<Value, String> {
         "list_elements" => {
             let kind = diagram_type(cat, req_str(a, "diagram_type")?)?;
             let (mut shapes, mut connectors) = (vec![], vec![]);
-            for e in &cat.diagram(kind).map(|d| d.elements.clone()).unwrap_or_default() {
+            for e in cat.diagram(kind).map_or(&[][..], |d| d.elements.as_slice()) {
                 let spec = cat.spec(e);
                 let row = json!({"element": e, "label": spec.label});
                 if spec.is_edge() { connectors.push(row) } else { shapes.push(row) }
@@ -292,7 +291,7 @@ fn edit(cat: &Catalog, name: &str, a: &Value) -> Result<Value, String> {
                 (Some(x), Some(y)) => (x, y),
                 (x, y) => {
                     let b = d.bounds();
-                    (x.unwrap_or_else(|| b.map_or(40.0, |b| snap(b.right() + GAP))), y.unwrap_or_else(|| b.map_or(40.0, |b| snap(b.top()))))
+                    (x.unwrap_or_else(|| b.map_or(40.0, |b| model::snap(b.right() + GAP, GRID))), y.unwrap_or_else(|| b.map_or(40.0, |b| model::snap(b.top(), GRID))))
                 }
             };
             let mut node = Node {
@@ -424,10 +423,6 @@ fn num(a: &Value, key: &str) -> Option<f32> {
     a.get(key).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite())
 }
 
-fn snap(v: f32) -> f32 {
-    (v / GRID).round() * GRID
-}
-
 fn project_path(a: &Value) -> Result<PathBuf, String> {
     let path = PathBuf::from(req_str(a, "project")?);
     match path.extension().and_then(|e| e.to_str()) {
@@ -452,7 +447,7 @@ fn diagram_type<'a>(cat: &'a Catalog, name: &str) -> Result<&'a str, String> {
 /// An element the diagram's type offers, by its name or label in any case; `edge` asks for a
 /// connector rather than a shape.
 fn element(cat: &Catalog, kind: &str, name: &str, edge: bool) -> Result<String, String> {
-    let offered: Vec<String> = cat.diagram(kind).map(|d| d.elements.clone()).unwrap_or_default();
+    let offered: &[String] = cat.diagram(kind).map_or(&[], |d| d.elements.as_slice());
     let fits = |e: &String| cat.spec(e).is_edge() == edge;
     let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
     let named = |e: &&String| squash(e) == squash(name) || squash(&cat.spec(e).label) == squash(name);

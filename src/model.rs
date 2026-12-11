@@ -238,7 +238,7 @@ impl Project {
     }
 }
 
-/// A small helper used by the sample project and when placing shapes.
+/// `v` rounded to the nearest multiple of `grid`.
 pub fn snap(v: f32, grid: f32) -> f32 {
     (v / grid).round() * grid
 }

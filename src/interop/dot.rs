@@ -188,10 +188,8 @@ fn apply_node(sk: &mut Sketch, id: &str, a: &HashMap<String, String>) {
             n.name = l.clone();
         }
     }
-    if let Some(c) = a.get("fillcolor").or(a.get("color")).and_then(|c| hex(c)) {
-        if a.contains_key("fillcolor") {
-            n.fill = Some(c);
-        }
+    if let Some(c) = a.get("fillcolor").and_then(|c| hex(c)) {
+        n.fill = Some(c);
     }
 }
 

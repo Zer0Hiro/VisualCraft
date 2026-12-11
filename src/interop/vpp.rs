@@ -355,7 +355,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
     for d in &diagrams {
         let id = s(d, "ID");
         let mut sk = Sketch::new(&s(d, "NAME"), kind_for(&s(d, "DIAGRAM_TYPE")));
-        sk.key = s(d, "ID");
+        sk.key = id.clone();
         if let Some(style) = parse_def(&s(d, "DEFINITION")).fields.get("connectorStyle").and_then(|v| v.trim().parse().ok()).and_then(crate::model::ConnectorStyle::from_vpp) {
             sk.connectors = style;
         }

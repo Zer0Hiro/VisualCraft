@@ -153,9 +153,23 @@ const fn soft(dark: bool, light: u32, night: u32) -> Color32 {
     rgb(if dark { night } else { light })
 }
 
+/// How much deeper Mono's dark greys are made than written: each dark tone (below `DEEPEN_BELOW`)
+/// drops by the same amount, so the panels go nearer to black and keep their steps apart.
+const DEEPEN: u32 = 10;
+const DEEPEN_BELOW: u32 = 0x60;
+
 /// Mono's grey for the mode, from its light and its dark one.
 const fn grey(dark: bool, light: u32, night: u32) -> Color32 {
-    rgb(if dark { night } else { light })
+    if !dark {
+        return rgb(light);
+    }
+    let v = night & 0xff;
+    // Only true greys below the line are deepened; light words stay as they are.
+    if night == v * 0x010101 && v < DEEPEN_BELOW {
+        let d = v.saturating_sub(DEEPEN);
+        return rgb(d * 0x010101);
+    }
+    rgb(night)
 }
 
 /// Soft's accent as a fill that carries white words.

@@ -8,7 +8,7 @@
 
 One small app. No Java, no account, no internet needed.
 
-[![Release](https://img.shields.io/badge/release-v0.8.2-4667e0)](https://github.com/Zer0Hiro/VisualCraft/releases)
+[![Release](https://img.shields.io/badge/release-v0.8.3-4667e0)](https://github.com/Zer0Hiro/VisualCraft/releases)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86-0078d4)](https://github.com/Zer0Hiro/VisualCraft/releases)
 [![Linux](https://img.shields.io/badge/Linux-deb%20%7C%20rpm%20%7C%20Arch%20%7C%20tar.gz-e95420?logo=linux&logoColor=white)](https://github.com/Zer0Hiro/VisualCraft/releases)
@@ -22,7 +22,7 @@ One small app. No Java, no account, no internet needed.
 
 <br>
 
-![VisualCraft with the Catppuccin theme, showing a class diagram](docs/screenshots/catppuccin.png)
+![VisualCraft in the Mono style, showing a class diagram](docs/screenshots/mono.png)
 
 </div>
 
@@ -36,7 +36,8 @@ One small app. No Java, no account, no internet needed.
 - **Live text editor** (`Ctrl T`): write Mermaid or PlantUML beside the canvas and watch the diagram follow.
 - **Minimap** for big diagrams, undo and redo, copy and paste, autosave.
 - **From code and back**: draw a class diagram from Java, Python or TypeScript, or turn one into starter code. Open a `.sql` file to get an ER diagram.
-- **Two styles, light and dark**: the soft, colourful default or [Catppuccin](https://catppuccin.com) (Latte and Mocha), picked in Settings, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
+- **Three styles, light and dark**: the clean black-and-white **Mono** default, the colourful Soft, or [Catppuccin](https://catppuccin.com) (Latte and Mocha), picked in Settings, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
+- **Your layout**: a slim icon rail, a resizable shapes list, and a properties bar you can drag wider, hide, or snap to the left, the right or the bottom.
 - **Works offline**: your diagrams are plain files on your computer.
 
 ## 📸 Screenshots
@@ -47,7 +48,10 @@ One small app. No Java, no account, no internet needed.
 | **Sequence diagram** | **Use case diagram** |
 | ![Sequence diagram](docs/screenshots/sequence-diagram.png) | ![Use case diagram](docs/screenshots/use-case-diagram.png) |
 
-<p align="center"><b>Soft style, dark</b><br><img src="docs/screenshots/dark-mode.png" alt="Soft style, dark" width="49%"></p>
+| **Mono, dark** | **Soft** |
+| ![Mono style, dark](docs/screenshots/mono-dark.png) | ![Soft style](docs/screenshots/soft.png) |
+| **Catppuccin Mocha** | |
+| ![Catppuccin Mocha](docs/screenshots/catppuccin.png) | |
 
 ## 📥 Install
 
@@ -65,12 +69,12 @@ The app can update itself from the releases page.
 
 ## ⌨️ Keyboard shortcuts
 
-See them all in **View > Keyboard shortcuts** (`Ctrl /`), where any of them can be changed to other keys.
+See them all with the keyboard icon on the left rail or **Help > Keyboard shortcuts** (`Ctrl /`), where any of them can be changed to other keys.
 
 | File and view | | Editing | |
 | --- | --- | --- | --- |
 | New diagram | `Ctrl N` | Undo / Redo | `Ctrl Z` / `Ctrl Y` |
-| Open / Save | `Ctrl O` / `Ctrl S` | Copy / Cut / Paste | `Ctrl C` / `Ctrl X` / `Ctrl V` |
+| Open / Save / Export | `Ctrl O` / `Ctrl S` / `Ctrl E` | Copy / Cut / Paste | `Ctrl C` / `Ctrl X` / `Ctrl V` |
 | Find | `Ctrl F` | Duplicate | `Ctrl D` |
 | Live text editor | `Ctrl T` | Select all | `Ctrl A` |
 | All shortcuts | `Ctrl /` | | |

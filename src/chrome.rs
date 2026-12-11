@@ -11,6 +11,16 @@ use super::*;
 /// How wide the rail is, and how wide the list panel and the properties bar are (and how tall the
 /// properties bar is at the bottom of the board) until the person drags their edges.
 const RAIL: f32 = 44.0;
+/// The room between the window's left edge and the rail, and between the rail and the list panel.
+const RAIL_INSET: f32 = 10.0;
+const PANEL_GAP: f32 = 6.0;
+/// The list panel's side margin, and how far its heading stands in from that.
+const LIST_SIDE: i8 = 8;
+const HEADING_INDENT: f32 = 6.0;
+/// Where the rail's middle and the list panel's heading stand, from the window's left edge:
+/// the logo and the menus on the top bar line up with them.
+pub(super) const RAIL_MIDDLE: f32 = RAIL_INSET + RAIL / 2.0;
+pub(super) const PANEL_TEXT: f32 = RAIL_INSET + RAIL + PANEL_GAP + LIST_SIDE as f32 + HEADING_INDENT;
 pub(super) const PANEL: f32 = 196.0;
 pub(super) const PROPS: f32 = 244.0;
 pub(super) const PROPS_HEIGHT: f32 = 260.0;
@@ -132,7 +142,7 @@ impl App {
         let props_w = self.props_width.min((board.width() - panel_w - 420.0).max(PROPS_RANGE.0));
         let props_h = self.props_height.min((board.height() * 0.6).max(HEIGHT_RANGE.0));
         // The rail always stands; the list panel beside it can be hidden.
-        let left = slot(ui, "left", 10.0 + RAIL + if self.hide_left { 4.0 } else { 6.0 + panel_w + 4.0 }, Edge::Left);
+        let left = slot(ui, "left", RAIL_INSET + RAIL + if self.hide_left { 4.0 } else { PANEL_GAP + panel_w + 4.0 }, Edge::Left);
         let free_left = ui.available_rect_before_wrap().left();
         // On narrow windows the properties only open for a selection, leaving room to draw.
         let props_open = !self.hide_right && (wide || self.show_props || !self.sel.is_empty());
@@ -159,9 +169,9 @@ impl App {
         let (top, bottom) = (board.top() + 4.0, board.bottom() - 2.0);
 
         // Where every card lies.
-        let x = left.left() + 10.0;
+        let x = left.left() + RAIL_INSET;
         let rail = Rect::from_min_size(pos2(x, top), vec2(RAIL, rail_height().min(bottom - top)));
-        let panel = (!self.hide_left).then(|| Rect::from_min_max(pos2(x + RAIL + 6.0, top), pos2(left.right() - 4.0, bottom)));
+        let panel = (!self.hide_left).then(|| Rect::from_min_max(pos2(x + RAIL + PANEL_GAP, top), pos2(left.right() - 4.0, bottom)));
         // The properties stand at one side of the board or along its bottom, or wherever they
         // are dragged or still gliding to.
         let bottom_left = if text_open { after_text + 8.0 } else { free_left + 2.0 };
@@ -203,7 +213,7 @@ impl App {
 
         float_card(ctx, "rail-card", rail, card(dark, 4, RAIL_PAD, RAIL_PAD), None, &mut |ui| self.rail(ui));
         if let Some(r) = panel {
-            let edge = float_card(ctx, "left-card", r, card(dark, 8, 10, 6), Some(Edge::Right), &mut |ui| self.list_panel(ui));
+            let edge = float_card(ctx, "left-card", r, card(dark, LIST_SIDE, 10, 6), Some(Edge::Right), &mut |ui| self.list_panel(ui));
             if let Some(to) = self.edge_pull(edge, r.right(), false) {
                 self.left_width = (to - r.left()).clamp(PANEL_RANGE.0, PANEL_RANGE.1);
             }
@@ -307,7 +317,7 @@ impl App {
         let dark = self.dark;
         let diagrams = self.left_tab == LeftTab::Diagrams;
         ui.horizontal(|ui| {
-            ui.add_space(6.0);
+            ui.add_space(HEADING_INDENT);
             bold_label(ui, if diagrams { "Diagrams" } else { "Shapes" }, 15.0, ui.visuals().strong_text_color());
         });
         ui.add_space(6.0);

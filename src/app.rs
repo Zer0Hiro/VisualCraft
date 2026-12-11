@@ -1793,9 +1793,14 @@ impl App {
             // The names of the menus are a quiet grey, full ink under the pointer and while open.
             v.widgets.inactive.fg_stroke.color = theme::bar_ink(dark);
             ui.spacing_mut().item_spacing.x = 2.0;
-            let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            // The logo stands over the middle of the rail, and the first menu's name starts where
+            // the list panel's heading does.
+            const LOGO: f32 = 20.0;
+            let edge = ui.ctx().content_rect().left();
+            ui.add_space(edge + chrome::RAIL_MIDDLE - LOGO / 2.0 - ui.cursor().left());
+            let (logo, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
             paint_logo(ui.painter(), logo, dark);
-            ui.add_space(8.0);
+            ui.add_space(edge + chrome::PANEL_TEXT - ui.spacing().button_padding.x - ui.cursor().left());
             menu("File").ui(ui, |ui| self.file_menu(ui));
             menu("Edit").ui(ui, |ui| self.edit_menu(ui));
             menu("View").ui(ui, |ui| {

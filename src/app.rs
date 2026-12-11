@@ -1371,12 +1371,14 @@ impl App {
     fn fit_target(&self) -> Option<(Vec2, f32)> {
         let Some(b) = self.diagram().and_then(|d| d.bounds()) else { return Some((vec2(40.0, 40.0), 1.0)) };
         let b = b.expand2(b.size() / 20.0);
-        let avail = self.canvas_rect.size();
+        // The breadcrumb stands on the top of the board: the diagram fits below it.
+        let top = chrome::CRUMB_ROOM.min(self.canvas_rect.height() / 4.0);
+        let avail = self.canvas_rect.size() - vec2(0.0, top);
         if avail.x <= 0.0 || avail.y <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
             return None;
         }
         let zoom = (avail.x / b.width()).min(avail.y / b.height()).clamp(ZOOM_MIN, ZOOM_MAX);
-        Some((avail / 2.0 - b.center().to_vec2() * zoom, zoom))
+        Some((avail / 2.0 + vec2(0.0, top) - b.center().to_vec2() * zoom, zoom))
     }
 
     /// Fit the diagram in the window, at once.
@@ -2830,7 +2832,7 @@ impl App {
     // ----- canvas ---------------------------------------------------------
 
     /// The canvas takes input in the free middle; it paints over `board`, which reaches under the cards.
-    fn canvas(&mut self, ui: &mut egui::Ui, board: Rect) {
+    fn canvas(&mut self, ui: &mut egui::Ui) {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.canvas_rect = resp.rect;
         let rect = resp.rect;
@@ -2886,14 +2888,12 @@ impl App {
             }
         }
 
-        // `with_clip_rect` would narrow to the middle's clip; the board needs the wider one.
-        let mut under = painter.clone();
-        under.set_clip_rect(board.union(rect));
+        // The board ends where the docked bars begin: no grid or diagram shows behind them.
         let painter = painter.with_clip_rect(rect);
         let pal = self.palette();
-        self.paint_grid(&under, board.union(rect));
+        self.paint_grid(&painter, rect);
         let items = render::diagram_items(self.diagram().unwrap(), &self.cat, &pal);
-        render::paint(&under, &items, &self.view());
+        render::paint(&painter, &items, &self.view());
 
         let on_badge = !self.hide_selection && self.link_badges(ui, &painter);
         let on_minimap = self.minimap_input(ui);

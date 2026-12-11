@@ -38,6 +38,8 @@ const ZOOM_MARGIN: f32 = 12.0;
 const ZOOM_HEIGHT: f32 = 34.0;
 /// How far the minimap is lifted to stand clear of the zoom pill under it.
 pub(super) const MINIMAP_LIFT: f32 = ZOOM_HEIGHT + 6.0;
+/// The room the breadcrumb takes on the top of the board, kept clear when the diagram is fitted.
+pub(super) const CRUMB_ROOM: f32 = 52.0;
 
 /// The rail is only as tall as its buttons need.
 fn rail_height() -> f32 {
@@ -108,7 +110,7 @@ impl App {
     /// board, the board is painted, and the cards are drawn above it.
     pub(super) fn board_and_bars(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, wide: bool) {
         let dark = self.dark;
-        // The board (grid and diagram) runs under the cards: the slots only hold their place.
+        // The board (grid and diagram) fills only what the bars leave; the slots hold their place.
         let mut board = ui.available_rect_before_wrap();
         let slot = |ui: &mut egui::Ui, id: &'static str, size: f32, at: Edge| {
             let panel = match at {
@@ -189,7 +191,7 @@ impl App {
             let ghost = (self.props_target != side).then(|| home(self.props_target));
             (at, ghost)
         });
-        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui, board));
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui));
 
         float_card(ctx, "rail-card", rail, card(dark, 4, RAIL_PAD, RAIL_PAD), None, &mut |ui| self.rail(ui));
         if let Some(r) = panel {

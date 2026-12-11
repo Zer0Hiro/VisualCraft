@@ -5267,6 +5267,10 @@ mod tests {
 
         let wild: Prefs = serde_json::from_str(r#"{"left_width": 5000.0, "props_width": -3.0, "props_height": 1e9}"#).unwrap();
         again.set_prefs(wild);
+        assert_eq!(chrome::ensure_size(PropsSide::Bottom, 300.0, 150.0), (300.0, chrome::PROPS_HEIGHT));
+        assert_eq!(chrome::ensure_size(PropsSide::Bottom, 300.0, 400.0), (300.0, 400.0));
+        assert_eq!(chrome::ensure_size(PropsSide::Right, 230.0, 150.0), (chrome::PROPS, 150.0));
+        assert_eq!(chrome::ensure_size(PropsSide::Left, 480.0, 150.0), (480.0, 150.0));
         let (w, p, h) = chrome::bar_sizes(5000.0, -3.0, 1e9);
         assert_eq!((again.left_width, again.props_width, again.props_height), (w, p, h));
         assert!(w < 5000.0 && p > 0.0 && h < 1e9);

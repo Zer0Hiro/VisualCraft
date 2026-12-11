@@ -18,6 +18,7 @@ One small app. No Java, no account, no internet needed.
 [Screenshots](#-screenshots) ·
 [Install](#-install) ·
 [Shortcuts](#%EF%B8%8F-keyboard-shortcuts) ·
+[AI agents](#-ai-agents-mcp) ·
 [File formats](#-file-formats)
 
 <br>
@@ -38,6 +39,7 @@ One small app. No Java, no account, no internet needed.
 - **From code and back**: draw a class diagram from Java, Python or TypeScript, or turn one into starter code. Open a `.sql` file to get an ER diagram.
 - **Three styles, light and dark**: the clean black-and-white **Mono** default, the colourful Soft, or [Catppuccin](https://catppuccin.com) (Latte and Mocha), picked in Settings, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
 - **Your layout**: a slim icon rail, a resizable shapes list, and a properties bar you can drag wider, hide, or snap to the left, the right or the bottom.
+- **AI agents welcome**: a built-in MCP server lets Claude, Cursor and other agents draw and edit your diagrams.
 - **Works offline**: your diagrams are plain files on your computer.
 
 ## 📸 Screenshots
@@ -81,6 +83,22 @@ See them all with the keyboard icon on the left rail or **Help > Keyboard shortc
 | Sidebar / Properties | `Ctrl B` / `Ctrl Alt B` | Rename | `F2` |
 | Zoom in / out | `Ctrl +` / `Ctrl -` | Delete | `Delete` |
 | 100 % / Fit | `Ctrl 0` / `Ctrl 1` | Nudge | Arrow keys |
+
+## 🤖 AI agents (MCP)
+
+VisualCraft has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI agent can make and change diagrams for you. Add it to your agent's MCP settings:
+
+```json
+{
+  "mcpServers": {
+    "visualcraft": { "command": "visualcraft", "args": ["mcp"] }
+  }
+}
+```
+
+On Windows use the full path to `VisualCraft.exe` as the command. With Claude Code: `claude mcp add visualcraft -- visualcraft mcp`.
+
+The agent can list diagram types and shapes, create projects and diagrams, add, change, connect and delete shapes, lay a diagram out, read Mermaid, PlantUML, DOT, draw.io, XMI or SQL, and export to text, SVG or PDF. It works on `.vcraft` files, so open the same file in the app to see the result.
 
 ## 🔄 File formats
 

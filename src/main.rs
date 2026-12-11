@@ -8,6 +8,7 @@ mod guides;
 mod interop;
 mod keys;
 mod layout;
+mod mcp;
 mod minimap;
 mod model;
 mod pdf;
@@ -35,6 +36,11 @@ fn window_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
+    // `visualcraft mcp`: serve AI agents over standard input and output, with no window.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        mcp::serve();
+        return Ok(());
+    }
     let mut screenshot = None;
     let mut open = None;
     let mut diagram: Option<String> = None;
@@ -97,7 +103,7 @@ fn main() -> eframe::Result<()> {
             "--list-diagrams" => list_diagrams = true,
             "--hover" => hover = point(args.next()),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme mono|soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--click X,Y] [--props-left] [--props-bottom] [--left-width W] [--props-width W] [--props-height H] [--hide-left] [--hide-right] [--list-diagrams] [--help-window guide|formats|about] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme mono|soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--click X,Y] [--props-left] [--props-bottom] [--left-width W] [--props-width W] [--props-height H] [--hide-left] [--hide-right] [--list-diagrams] [--help-window guide|formats|about] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]\n       visualcraft mcp   (an MCP server for AI agents, over standard input and output)");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),

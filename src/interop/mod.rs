@@ -145,7 +145,7 @@ pub fn import(path: &Path, cat: &Catalog) -> Result<Project, String> {
 }
 
 /// Read a text format, then apply its layout notes and direction.
-fn import_text(format: Format, text: &str) -> Result<Vec<Sketch>, String> {
+pub fn import_text(format: Format, text: &str) -> Result<Vec<Sketch>, String> {
     let mut sketches = parse_text(format, text)?;
     let horizontal = wants_horizontal(format, text);
     for s in &mut sketches {

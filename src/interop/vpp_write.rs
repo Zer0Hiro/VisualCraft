@@ -1,10 +1,10 @@
 //! Writing a VPP project (.vpp).
 //!
-//! A .vpp is an SQLite database. The tables and their columns are the reference own (read from a
+//! A .vpp is an SQLite database. The tables and their columns are the format's own (read from a
 //! project it saved). Each diagram is a DIAGRAM row. Each shape is a DIAGRAM_ELEMENT row, and the
-//! thing it shows is a MODEL_ELEMENT row. Rows hold a DEFINITION in the reference text format:
+//! thing it shows is a MODEL_ELEMENT row. Rows hold a DEFINITION in the .vpp text format:
 //! `ID:"name":Type { key=value; ... }`, with `<id>` references, `(a, b)` lists and inline
-//! `{...}` children. Only what VisualCraft knows is written; the reference app fills in its defaults
+//! `{...}` children. Only what VisualCraft knows is written; a .vpp reader fills in its defaults
 //! for the rest when it opens the file.
 
 use std::collections::HashMap;
@@ -14,13 +14,13 @@ use std::path::Path;
 use crate::catalog::Catalog;
 use crate::model::{ConnectorStyle, Node, Project};
 
-/// The reference database and project versions, as in a project it saved (PROJECT_INFO).
+/// The .vpp database and project versions, as in a project it saved (PROJECT_INFO).
 const DB_VERSION: &str = "20121026";
 const PROJECT_VERSION: &str = "20260622";
 const PROJECT_PATCH_NO: i64 = 90;
 const PROJECT_BUILD: &str = "20261101";
 
-/// The reference schema, verbatim.
+/// The .vpp schema, verbatim.
 const SCHEMA: &str = "
 CREATE TABLE PROJECT_INFO (ID char(16) NOT NULL, NAME varchar(255) NOT NULL, DB_VERSION char(8) NOT NULL, PROJECT_VERSION char(8) NOT NULL, PROJECT_PATCH_NO integer(10) NOT NULL, PROJECT_BUILD varchar(12) NOT NULL, TEAMWORK boolean NOT NULL, DEFINITION blob NOT NULL, ROOT_MODEL_ELEMENTS_DEFINITION text, DIAGRAMS_DEFINITION text);
 CREATE TABLE MODEL_ELEMENT (ID char(16) NOT NULL, USER_ID varchar(64), USER_ID_PARENT char(16), MODEL_TYPE varchar(64) NOT NULL, PARENT_ID char(16), NAME text, DEFINITION blob NOT NULL, MIRROR_SOURCE text, AUTHOR varchar(256), CREATE_AT integer(10), LAST_MOD_AT integer(10), PRIMARY KEY (ID), FOREIGN KEY(PARENT_ID) REFERENCES MODEL_ELEMENT(ID));
@@ -110,7 +110,7 @@ struct Rows {
     shapes: Vec<ShapeRow>,
 }
 
-/// The reference ids: 16 characters from letters, digits, `.` and `_`.
+/// .vpp ids: 16 characters from letters, digits, `.` and `_`.
 struct Ids(u64);
 
 impl Ids {
@@ -135,7 +135,7 @@ impl Ids {
     }
 }
 
-/// Text in the reference quotes.
+/// Text in the .vpp quotes.
 fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -173,7 +173,7 @@ fn rgba(c: [u8; 4]) -> String {
     format!("(\n{}, \n{}, \n{}, \n{}\n)", c[0], c[1], c[2], c[3])
 }
 
-/// Our element ids are the reference palette tools; a few tools make a shape of another type.
+/// Our element ids are the .vpp palette tools; a few tools make a shape of another type.
 fn vp_shape(elem: &str) -> &str {
     match elem {
         "AltCombinedFragment" | "LoopCombinedFragment" => "CombinedFragment",
@@ -185,7 +185,7 @@ fn vp_shape(elem: &str) -> &str {
     }
 }
 
-/// Shapes the reference app saves without a model element of their own.
+/// Shapes a .vpp reader saves without a model element of their own.
 fn has_model(shape: &str) -> bool {
     !matches!(shape, "Activation" | "TextBox" | "ActivitySwimlane2Compartment")
 }
@@ -199,7 +199,7 @@ fn model_type(shape: &str) -> &str {
     }
 }
 
-/// A member line's visibility marker as the reference code (see `vpp::member`).
+/// A member line's visibility marker as the .vpp code (see `vpp::member`).
 fn visibility(line: &str) -> (Option<u8>, &str) {
     let t = line.trim();
     let code = match t.chars().next() {
@@ -220,7 +220,7 @@ fn split_typed(s: &str) -> (String, String) {
     }
 }
 
-/// A class's members as the reference inline children.
+/// A class's members as the .vpp inline children.
 fn members(body: &str, ids: &mut Ids) -> Vec<String> {
     let (attrs, ops) = super::members(body);
     let mut out = vec![];
@@ -288,7 +288,7 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
         // Our node ids → (shape id, model id).
         let mut placed: HashMap<u64, (String, Option<String>)> = HashMap::new();
         let mut children = vec![];
-        // Containers first: the reference app draws shapes in this order, so a system boundary or
+        // Containers first: a .vpp reader draws shapes in this order, so a system boundary or
         // partition listed later would cover what's inside it.
         let is_container = |n: &Node| crate::shapes::is_container(cat.spec(&n.elem).shape());
         let area = |n: &Node| n.rect[2] * n.rect[3];
@@ -296,7 +296,7 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
         order.sort_by(|a, b| is_container(b).cmp(&is_container(a)).then(area(b).total_cmp(&area(a))));
         let sids: HashMap<u64, String> = order.iter().map(|n| (n.id, ids.next())).collect();
         // A shape inside a container (a use case in its system, an action in its partition) is
-        // saved as the container's child, placed from its top-left: the reference app draws it above
+        // saved as the container's child, placed from its top-left: a .vpp reader draws it above
         // the container only then.
         let parent = |n: &Node| -> Option<&Node> {
             let inside = |c: &Node| {
@@ -365,7 +365,7 @@ fn build(p: &Project, cat: &Catalog) -> Rows {
                             ef.push(("multiplicity", quote(label)));
                         }
                         if k == "from" {
-                            // The reference app draws 65 'A' as none, 66 'B' as shared (hollow diamond) and 67 'C'
+                            // A .vpp reader draws 65 'A' as none, 66 'B' as shared (hollow diamond) and 67 'C'
                             // as composite (filled), checked by opening a written file in it.
                             ef.push(("aggregationKind", match e.elem.as_str() { "Composition" => 67, "Aggregation" => 66, _ => 65 }.to_string()));
                         }
@@ -437,7 +437,7 @@ fn project_def(id: &str, name: &str) -> String {
             ("exported", "F".into()),
             ("moreThan1Diagram", "T".into()),
             ("defaultInteractionLifeLinesPresentationOption", "0".into()),
-            // One character, read with charAt(0) (the reference app saves \u{1}).
+            // One character, read with charAt(0) (a .vpp reader saves \u{1}).
             ("documentationType", quote("\u{1}")),
             ("subLevelId", "T".into()),
             ("ueXcelerVersion", "1".into()),
@@ -509,12 +509,12 @@ fn node_shape(n: &Node, shape: &str, sid: &str, did: &str, mid: Option<&str>, pa
     def(sid, name, shape, &f)
 }
 
-/// About how wide the reference 11 pt Dialog font sets `s`.
+/// About how wide an 11 pt Dialog font sets `s`.
 fn text_w(s: &str) -> f32 {
     s.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * 7.0 + 10.0
 }
 
-/// A caption box: where a shape's name goes. The reference app draws no name without one. `side` is
+/// A caption box: where a shape's name goes. A .vpp reader draws no name without one. `side` is
 /// its own code, as in a project it saved: 12 a header across the top, 6 centred inside, 4 under
 /// the shape, 1 placed freely (connector names), 7 hidden.
 fn caption(x: i64, y: i64, w: i64, h: i64, side: u8, visible: bool) -> String {
@@ -541,7 +541,7 @@ mod tests {
     use super::*;
 
     /// Saving as .vpp and opening it again keeps the diagrams, shapes, names, class members and
-    /// connectors. VPP_KEEP=<path> also leaves a copy there, to open in the reference app.
+    /// connectors. VPP_KEEP=<path> also leaves a copy there, to open in a .vpp reader.
     #[test]
     fn vpp_round_trip() {
         let cat = Catalog::load();
@@ -622,10 +622,10 @@ mod tests {
 
 #[cfg(test)]
 mod visibility_tests {
-    /// The reference codes: 66 private, 67 protected,
+    /// The .vpp codes: 66 private, 67 protected,
     /// 68 package, 71 public.
     #[test]
-    fn visibility_codes_match_the_reference() {
+    fn visibility_codes_match_vpp() {
         assert_eq!(super::visibility("+ a"), (Some(71), "a"));
         assert_eq!(super::visibility("- a"), (Some(66), "a"));
         assert_eq!(super::visibility("# a"), (Some(67), "a"));

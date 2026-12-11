@@ -459,9 +459,7 @@ fn element(cat: &Catalog, kind: &str, name: &str, edge: bool) -> Result<String, 
     if let Some(e) = offered.iter().filter(|e| fits(e)).find(named) {
         return Ok(e.clone());
     }
-    // The reference sends a connector type given to "create shape" down its connector path
-    // (`v.bgi.ba.createDiagramElement`, `v.mm.isConnector`); a connector needs its two ends here,
-    // so the agent is pointed at the tool that takes them.
+    // A connector needs its two ends, so the agent is pointed at the tool that takes them.
     if let Some(e) = offered.iter().filter(|e| !fits(e)).find(named) {
         return Err(if edge { format!("{e} is a shape, not a connector: add it with add_shape") } else { format!("{e} is a connector, not a shape: draw it with connect, giving from and to") });
     }

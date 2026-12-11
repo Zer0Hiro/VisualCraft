@@ -3,7 +3,7 @@
 //! on the board. The bars are solid, flat cards; the list panel and the properties bar are made
 //! wider or narrower by dragging their inner edge.
 //!
-//! The rules the bars follow come from the original program: a hidden bar never opens because
+//! The rules the bars follow: a hidden bar never opens because
 //! the pointer passes over where it was, only from its icon or its shortcut; a bar glides to its
 //! new place only while motion isn't reduced; and where the bars are is remembered.
 use super::*;
@@ -51,9 +51,8 @@ pub(super) fn bar_sizes(left: f32, props: f32, height: f32) -> (f32, f32, f32) {
     (within(left, PANEL_RANGE, PANEL), within(props, PROPS_RANGE, PROPS), within(height, HEIGHT_RANGE, PROPS_HEIGHT))
 }
 
-/// A bar dropped at a side is given at least its usual size there, and is never made smaller,
-/// as the reference docks a pane: it only raises a docked width or height that is below what the
-/// pane asks for (`v.axy.dg.a(String, Dimension)`).
+/// A bar dropped at a side is given at least its usual size there, and is never made smaller:
+/// only a width or height below the usual one is raised.
 pub(super) fn ensure_size(side: PropsSide, width: f32, height: f32) -> (f32, f32) {
     match side {
         PropsSide::Bottom => (width, height.max(PROPS_HEIGHT)),

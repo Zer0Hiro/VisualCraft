@@ -1,6 +1,6 @@
 //! Turns a diagram into drawing items once, then paints them on screen or writes them as SVG.
 
-use crate::catalog::{Catalog, ElementSpec, Kind, Line, Shape};
+use crate::catalog::{Catalog, ElementSpec, Kind, Line, Shape, DEFAULT_FILL};
 use crate::model::{ConnectorStyle, Diagram, Edge, Node};
 use crate::shapes::{self, Dash, Fill, LabelAt};
 use eframe::egui::{
@@ -15,6 +15,8 @@ pub struct Palette {
     pub paper: Color32,
     pub text_on_fill: Color32,
     pub label: Color32,
+    /// The fill of a plain shape: one the catalog gives no colour of its own.
+    pub shape: Color32,
 }
 
 impl Palette {
@@ -24,6 +26,7 @@ impl Palette {
             paper: Color32::WHITE,
             text_on_fill: Color32::from_rgb(15, 23, 42),
             label: Color32::from_rgb(30, 41, 59),
+            shape: DEFAULT_FILL,
         }
     }
     pub fn dark() -> Self {
@@ -32,6 +35,7 @@ impl Palette {
             paper: Color32::from_rgb(30, 41, 59),
             text_on_fill: Color32::from_rgb(15, 23, 42),
             label: Color32::from_rgb(226, 232, 240),
+            shape: Color32::from_rgb(0x2b, 0x2b, 0x2b),
         }
     }
 }
@@ -59,9 +63,12 @@ const NAME_SIZE: f32 = 13.0;
 const SMALL_SIZE: f32 = 11.0;
 const LINE_H: f32 = 15.0;
 
-pub fn node_fill(node: &Node, spec: &ElementSpec) -> Color32 {
+/// A shape's fill: its own when it was given one, else its kind's, and for a plain kind the
+/// palette's (a light grey on paper, a dark one on a dark canvas).
+pub fn node_fill(node: &Node, spec: &ElementSpec, pal: &Palette) -> Color32 {
     match node.fill {
         Some([r, g, b, a]) => Color32::from_rgba_unmultiplied(r, g, b, a),
+        None if spec.fill == DEFAULT_FILL => pal.shape,
         None => spec.fill,
     }
 }
@@ -126,7 +133,7 @@ fn text(pos: Pos2, anchor: Align2, s: impl Into<String>, size: f32, color: Color
 pub fn node_items(node: &Node, spec: &ElementSpec, pal: &Palette, out: &mut Vec<Item>) {
     let shape = spec.shape();
     let r = node.rect();
-    let fill = node_fill(node, spec);
+    let fill = node_fill(node, spec, pal);
     for p in shapes::outline(shape, r) {
         let f = match p.fill {
             Fill::None => None,
@@ -347,7 +354,7 @@ fn base_path(d: &Diagram, e: &Edge, cat: &Catalog) -> Option<Vec<Pos2>> {
     let (ra, rb) = (a.rect(), b.rect());
     let (sa, sb) = (cat.spec(&a.elem).shape(), cat.spec(&b.elem).shape());
     // A saved route (from a .vpp, or a dragged end) is drawn as saved. Sequence messages too:
-    // their saved height is where the reference app draws them.
+    // their saved height is where they belong.
     if e.route.len() >= 2 {
         let n = e.route.len();
         let mut pts: Vec<Pos2> = e.route.iter().enumerate().map(|(i, p)| (if i + 1 == n { rb.min } else { ra.min }) + vec2(p[0], p[1])).collect();
@@ -599,7 +606,7 @@ pub fn paint<'a>(painter: &Painter, items: impl IntoIterator<Item = &'a Item>, v
                 }
                 if size < 3.0 {
                     // Too small to read: a faint bar per line, so zoomed-out diagrams still show
-                    // where the text is, as the reference app does.
+                    // where the text is.
                     if *vertical {
                         continue;
                     }

@@ -91,7 +91,7 @@ pub struct Node {
     pub link: Option<u64>,
 }
 
-/// How a detail is entered, after the reference tagged-value types:
+/// How a detail is entered, by tagged-value type:
 /// 0 one line of text, 2 a choice from a list, 4 several lines.
 pub enum DetailKind {
     Text,
@@ -154,7 +154,7 @@ pub struct Edge {
     /// How far the name, start-end text and end-end text were dragged from their usual spots.
     #[serde(default, skip_serializing_if = "no_offsets")]
     pub label_offsets: [[f32; 2]; 3],
-    /// This connector's own style; None follows the diagram (the reference "Follow Diagram", 3).
+    /// This connector's own style; None follows the diagram ("Follow Diagram", 3 in a .vpp).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<ConnectorStyle>,
 }

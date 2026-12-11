@@ -519,6 +519,19 @@ pub fn row_fill(dark: bool) -> Color32 {
     }
 }
 
+/// The fill of a plain shape on the canvas: a step off the canvas, without a colour of its own
+/// in Mono. Light mode's Mono grey is the one exports use on white paper.
+pub fn shape_fill(dark: bool) -> Color32 {
+    if mono() {
+        return if dark { rgb(0x2b2b2b) } else { crate::catalog::DEFAULT_FILL };
+    }
+    if catppuccin() {
+        flavour(dark).surface0
+    } else {
+        soft(dark, 0xe4e9fb, 0x2a3048)
+    }
+}
+
 /// The dots of the canvas grid.
 pub fn grid_dot(dark: bool) -> Color32 {
     if mono() {
@@ -741,7 +754,7 @@ mod tests {
             let (map_fill, map_border, map_ink, map_paper) = minimap(dark);
             let (from, to) = backdrop(dark);
             let mut all = vec![accent(), link(), on_accent(dark), chip_fill, chip_words, main_fill, main_words, primary_lift(), family_colour("UML"), panel_fill(dark), canvas_fill(dark), from, to];
-            all.extend([bar_muted(dark), hairline(dark), edge(dark), hover_fill(dark), field_fill(dark), ink(dark), body_ink(dark), muted(dark), icon_ink(dark), row_fill(dark), grid_dot(dark)]);
+            all.extend([bar_muted(dark), hairline(dark), edge(dark), hover_fill(dark), field_fill(dark), ink(dark), body_ink(dark), muted(dark), icon_ink(dark), row_fill(dark), grid_dot(dark), shape_fill(dark)]);
             all.extend([toast_fill, toast_button, toast_words, map_fill, map_border, map_ink, map_paper, card_fill(dark), card_rim(dark), bar_ink(dark), picture_fill(dark), glass_hover(dark)]);
             all.extend(bar_fill(dark));
             all.extend(logo(dark));

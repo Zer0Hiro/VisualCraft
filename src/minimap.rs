@@ -20,8 +20,8 @@ const MARGIN: f32 = 14.0;
 const RADIUS: u8 = 10;
 /// Past this many shapes the miniature drops outlines and connectors to stay cheap.
 const SIMPLE_OVER: usize = 1500;
-/// Below this many minimap pixels per diagram unit, shapes lose their outlines, as the reference
-/// app's overview stops painting details when its scale reaches 0.05. Connectors always stay.
+/// Below this many minimap pixels per diagram unit, shapes lose their outlines.
+/// Connectors always stay.
 const DETAIL_SCALE: f32 = 0.05;
 
 /// The mapping between the diagram (the "world") and the miniature on screen: the world scaled
@@ -164,8 +164,11 @@ impl Minimap {
             // Even the smallest shape stays a visible speck.
             let r = Rect::from_center_size(r.center(), r.size().max(Vec2::splat(2.0)));
             // One look in the catalog per kind of shape, not per shape.
-            let kind = *kinds.entry(n.elem.as_str()).or_insert_with(|| cat.spec(&n.elem).fill);
-            let own = n.fill.map_or(kind, |_| render::node_fill(n, &cat.spec(&n.elem)));
+            let kind = *kinds.entry(n.elem.as_str()).or_insert_with(|| {
+                let fill = cat.spec(&n.elem).fill;
+                if fill == crate::catalog::DEFAULT_FILL { paper } else { fill }
+            });
+            let own = n.fill.map_or(kind, |[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a));
             let colour = if own.a() < 60 { paper.gamma_multiply(0.5) } else { own };
             inside.rect(r, 1.0, colour, outline, StrokeKind::Inside);
         }

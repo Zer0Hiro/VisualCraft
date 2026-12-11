@@ -44,7 +44,8 @@ fn main() -> eframe::Result<()> {
     let mut screenshot = None;
     let mut open = None;
     let mut diagram: Option<String> = None;
-    let mut dark = false;
+    let mut dark: Option<bool> = None;
+    let mut grid: Option<bool> = None;
     let mut look: Option<theme::Look> = None;
     let mut find: Option<String> = None;
     let mut shortcuts = false;
@@ -73,7 +74,10 @@ fn main() -> eframe::Result<()> {
         match a.as_str() {
             "--screenshot" => screenshot = args.next().map(PathBuf::from),
             "--diagram" => diagram = args.next(),
-            "--dark" => dark = true,
+            "--dark" => dark = Some(true),
+            "--light" => dark = Some(false),
+            "--grid" => grid = Some(true),
+            "--no-grid" => grid = Some(false),
             "--theme" => match args.next().as_deref().and_then(theme::Look::named) {
                 Some(l) => look = Some(l),
                 None => eprintln!("--theme takes mono, soft or catppuccin."),
@@ -103,7 +107,7 @@ fn main() -> eframe::Result<()> {
             "--list-diagrams" => list_diagrams = true,
             "--hover" => hover = point(args.next()),
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme mono|soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--click X,Y] [--props-left] [--props-bottom] [--left-width W] [--props-width W] [--props-height H] [--hide-left] [--hide-right] [--list-diagrams] [--help-window guide|formats|about] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]\n       visualcraft mcp   (an MCP server for AI agents, over standard input and output)");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark | --light] [--grid | --no-grid] [--theme mono|soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--click X,Y] [--props-left] [--props-bottom] [--left-width W] [--props-width W] [--props-height H] [--hide-left] [--hide-right] [--list-diagrams] [--help-window guide|formats|about] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]\n       visualcraft mcp   (an MCP server for AI agents, over standard input and output)");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -145,8 +149,11 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("VisualCraft", options, Box::new(move |cc| {
         let mut app = app::App::new(screenshot, open);
-        if dark {
-            app.dark = true;
+        if let Some(dark) = dark {
+            app.dark = dark;
+        }
+        if let Some(grid) = grid {
+            app.show_grid = grid;
         }
         if let Some(look) = look {
             app.look = look;

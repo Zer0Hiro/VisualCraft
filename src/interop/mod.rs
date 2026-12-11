@@ -1,5 +1,5 @@
 //! Opening and saving other diagram formats: Mermaid, PlantUML, draw.io XML, UML XMI,
-//! Graphviz DOT, and (open only) the reference .vpp project databases.
+//! Graphviz DOT, and .vpp project databases.
 //!
 //! Text formats carry no positions, so imported shapes are placed with the layered layout.
 
@@ -456,7 +456,7 @@ fn place(d: &mut Diagram, unplaced: &[u64], cat: &Catalog, horizontal: bool) {
     }
     let is_lifeline = |elem: &str| crate::shapes::is_lifeline(cat.spec(elem).shape());
     let mut lifelines: Vec<u64> = d.nodes.iter().filter(|n| unplaced.contains(&n.id) && is_lifeline(&n.elem)).map(|n| n.id).collect();
-    // Left to right in the reference ranks: actors, then
+    // Left to right in ranks: actors, then
     // boundaries and plain lifelines, then controls, then entities; order within a rank is kept.
     lifelines.sort_by_key(|id| d.node(*id).map_or(1, |n| lifeline_rank(cat.spec(&n.elem).shape())));
     let messages = d.edges.len() as f32;

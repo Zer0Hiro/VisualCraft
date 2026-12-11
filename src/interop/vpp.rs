@@ -154,7 +154,7 @@ fn unquote(v: &str) -> String {
     }
 }
 
-/// The reference DIAGRAM_TYPE for each of our diagram types (the first one is what we write).
+/// The .vpp DIAGRAM_TYPE for each of our diagram types (the first one is what we write).
 pub(super) const DIAGRAM_TYPES: [(&str, &str); 13] = [
     ("ClassDiagram", "Class Diagram"),
     ("UseCaseDiagram", "Use Case Diagram"),
@@ -431,7 +431,7 @@ pub fn import(bytes: &[u8]) -> Result<Vec<Sketch>, String> {
             }
             // Only an explicit fill counts; `background` is written for every shape, even unfilled ones.
             // Its `@transparency` is a percentage (a combined fragment is saved at 100: see-through),
-            // and the reference app never fills an operand, whatever its colour says.
+            // and an operand is never filled, whatever its colour says.
             n.fill = def.fields.get("_fillColor").and_then(|v| fill(v));
             if s(e, "SHAPE_TYPE") == "InteractionOperand" {
                 n.fill = Some([0, 0, 0, 0]);

@@ -1,7 +1,6 @@
 //! Diagram types and their palette elements.
 //!
-//! `catalog.txt` holds only facts read from the reference palette definitions:
-//! which diagram type offers which element types. Everything visual (shape,
+//! `catalog.txt` lists which diagram type offers which element types. Everything visual (shape,
 //! connector style, size, colour) is decided here by our own naming rules.
 
 use eframe::egui::{Color32, Vec2};
@@ -246,8 +245,7 @@ impl Catalog {
     }
 
     /// Diagram types matching a search (`query` already lower-case), names that start with it
-    /// first: the reference list picks the first name starting with the typed text
-    ///.
+    /// first.
     pub fn search_types(&self, query: &str) -> Vec<&DiagramType> {
         let mut found: Vec<&DiagramType> = self.diagrams.iter().filter(|d| Self::type_matches(d, query)).collect();
         found.sort_by_key(|d| !d.name.to_lowercase().starts_with(query));
@@ -991,7 +989,12 @@ fn default_size(shape: Shape, n: &str) -> Vec2 {
     }
 }
 
-/// Fill colours: a calm, modern palette per diagram family and ArchiMate layer.
+/// The fill of a plain shape, as exported on white paper: a neutral light grey. On screen the
+/// look gives such shapes its own tone (`theme::shape_fill`), dark in the dark.
+pub const DEFAULT_FILL: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
+
+/// Fill colours: plain shapes are a neutral grey; notes, BPMN events and gateways, ArchiMate
+/// layers and C4 keep the colours people know them by.
 fn fill_for(n: &str, family: &str, shape: Shape) -> Color32 {
     use Shape::*;
     let rgb = Color32::from_rgb;
@@ -1057,28 +1060,10 @@ fn fill_for(n: &str, family: &str, shape: Shape) -> Color32 {
         };
     }
     match family {
-        // Default shape background.
-        "UML" => rgb(122, 207, 245),
-        "SysML" => rgb(219, 234, 254),
-        "Business" => {
-            if has(n, &["Event"]) {
-                rgb(220, 252, 231)
-            } else if n.contains("Gateway") {
-                rgb(254, 243, 199)
-            } else {
-                rgb(237, 233, 254)
-            }
-        }
-        "Data" => rgb(204, 251, 241),
-        "Software Architecture" => rgb(224, 242, 254),
+        "Business" if has(n, &["Event"]) => rgb(220, 252, 231),
+        "Business" if n.contains("Gateway") => rgb(254, 243, 199),
         "Wireframes & UI" => rgb(255, 255, 255),
-        _ => {
-            if n.starts_with("Flowchart") {
-                rgb(219, 234, 254)
-            } else {
-                rgb(241, 245, 249)
-            }
-        }
+        _ => DEFAULT_FILL,
     }
 }
 
@@ -1255,12 +1240,12 @@ mod tests {
         assert_eq!(c.spec("UseCase").shape(), Shape::Ellipse);
         assert_eq!(label_for("ArchiMateNEXTBusinessActor"), "Actor");
         assert_eq!(label_for("UseCase"), "Use Case");
-        // Search words from the reference new-diagram dialog.
+        // Extra search words for the new-diagram dialog.
         let found = |q: &str| c.diagrams.iter().filter(|d| Catalog::type_matches(d, q)).map(|d| d.name.as_str()).collect::<Vec<_>>();
         assert!(found("erd").contains(&"Entity Relationship Diagram"));
         assert!(found("stm").contains(&"State Machine Diagram"));
         assert_eq!(found("sysml").len(), 7);
-        // Names starting with the search come first (the reference startsWith pick).
+        // Names starting with the search come first.
         for q in ["state", "act", "seq", "class"] {
             let top = c.search_types(q);
             assert!(top.first().is_some_and(|d| d.name.to_lowercase().starts_with(q)), "{q}: {:?}", top.first().map(|d| &d.name));

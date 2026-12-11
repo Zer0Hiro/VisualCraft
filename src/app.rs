@@ -37,14 +37,12 @@ const ZOOM_MAX: f32 = 100.0;
 /// Zoom In / Zoom Out add or subtract this.
 const ZOOM_STEP: f32 = 0.1;
 
-/// A zoom rounded to a whole percent, as the reference rounds each zoom it sets
+/// A zoom rounded to a whole percent, as every zoom that is set is rounded
 /// (round(zoom * 100) / 100), so stepping after a pinch lands on clean values again.
 fn whole_percent(zoom: f32) -> f32 {
     (zoom * 100.0).round() / 100.0
 }
-/// Pixels a mouse-wheel notch scrolls: the reference app scrolls getScrollAmount() * rotation * 10
-///, with Java's usual
-/// scroll amount of 3.
+/// Pixels a mouse-wheel notch scrolls: three lines of 10.
 pub const WHEEL_LINE_PX: f32 = 30.0;
 /// How long a message stays on the canvas before it fades away.
 const TOAST_SECS: f32 = 6.0;
@@ -57,7 +55,7 @@ const ZOOM_SECS: f32 = 0.12;
 /// The rings around a shape just arrived at last this long.
 const PULSE_SECS: f32 = 0.6;
 /// The search, dialogs and messages fade in over this long, linearly (alpha = elapsed / duration),
-/// the same curve as the original's only fade (`v.pg.af`, 500 ms there, out of white).
+/// a plain, even fade.
 const FADE_SECS: f32 = 0.14;
 /// Buttons, rows and tiles fade to their hover fill over this long.
 const HOVER_SECS: f32 = 0.12;
@@ -173,7 +171,7 @@ pub struct App {
     /// The diagrams sidebar on the left and the properties panel on the right can be hidden.
     pub hide_left: bool,
     pub hide_right: bool,
-    show_grid: bool,
+    pub show_grid: bool,
     snap: bool,
     status: String,
     /// The message the toast is showing, and when it appeared (to hide it after a while).
@@ -324,12 +322,12 @@ impl App {
             palette_query: String::new(),
             new_diagram: None,
             rename_diagram: None,
-            dark: false,
+            dark: true,
             look: theme::Look::default(),
             show_props: false,
             hide_left: false,
             hide_right: false,
-            show_grid: false,
+            show_grid: true,
             snap: false,
             status,
             toast: String::new(),
@@ -735,11 +733,8 @@ impl App {
         self.project != self.saved
     }
     fn palette(&self) -> Palette {
-        if self.dark {
-            Palette::dark()
-        } else {
-            Palette::light()
-        }
+        // Plain shapes wear the look's own tone; lines and words follow the mode.
+        Palette { shape: theme::shape_fill(self.dark), ..if self.dark { Palette::dark() } else { Palette::light() } }
     }
     fn view_state(&self) -> (Vec2, f32) {
         self.diagram()
@@ -753,8 +748,7 @@ impl App {
             self.views.insert(id, (pan, zoom.clamp(ZOOM_MIN, ZOOM_MAX)));
         }
     }
-    /// Pick the first diagram whose whole name matches `pattern`, as the reference command line
-    /// does: any case, `*` for any run of characters, `?` for one.
+    /// Pick the first diagram whose whole name matches `pattern`, as on the command line: any case, `*` for any run of characters, `?` for one.
     pub fn show_diagram(&mut self, pattern: &str) -> bool {
         match self.project.diagrams.iter().position(|d| name_matches(pattern, &d.name)) {
             Some(i) => {
@@ -1116,7 +1110,7 @@ impl App {
             link: None,
         };
         if spec.shape() == Shape::Classifier {
-            // The reference app starts small and fits the shape to its text; do the same.
+            // Start small and fit the shape to its text.
             let longest = node.body.lines().chain(std::iter::once(node.name.as_str())).map(|l| l.chars().count()).max().unwrap_or(0);
             let up = |v: f32| (v / self.grid).ceil() * self.grid;
             node.rect[2] = node.rect[2].max(up(longest as f32 * 7.0 + 20.0));
@@ -1180,7 +1174,7 @@ impl App {
     }
 
     fn paste_as(&mut self, verb: &'static str) {
-        // The reference app shifts the n-th paste since a copy by 10 x n.
+        // The n-th paste since a copy is shifted by 10 x n.
         let offset = PASTE_STEP;
         if self.clipboard.0.is_empty() || self.diagram().is_none() {
             return;
@@ -1353,8 +1347,7 @@ impl App {
     }
 
     /// Fade in what was just drawn on `layer` (the search, a dialog) from the frame it first
-    /// appears: straight from clear to full, as the reference app's one fade runs
-    /// (alpha = 100 - elapsed * 100 / duration, the other way round).
+    /// appears: straight from clear to full, evenly.
     fn fade_in(&mut self, ctx: &egui::Context, key: &'static str, layer: egui::LayerId) {
         let now = ctx.input(|i| i.time);
         let start = self.fades.get(key).filter(|(_, frame)| frame + 1 >= self.frames).map_or(now, |(start, _)| *start);
@@ -1366,7 +1359,7 @@ impl App {
         }
     }
 
-    /// Where the diagram fits in the window as the reference app fits it:
+    /// Where the diagram fits in the window:
     /// pad the area by 1/20 of its size on each side, scale so it fits, centre it.
     fn fit_target(&self) -> Option<(Vec2, f32)> {
         let Some(b) = self.diagram().and_then(|d| d.bounds()) else { return Some((vec2(40.0, 40.0), 1.0)) };
@@ -1398,7 +1391,7 @@ impl App {
         self.zoom_to(zoom * factor, around);
     }
 
-    /// Zoom In / Zoom Out as in the reference app: a fixed step of 0.1, within the zoom limits,
+    /// Zoom In / Zoom Out: a fixed step of 0.1, within the zoom limits,
     /// about the middle of the canvas. A step taken while the last one still eases adds to it.
     fn zoom_step(&mut self, up: bool) {
         let here = self.diagram().map(|d| d.id);
@@ -2432,7 +2425,7 @@ impl App {
     fn appearances(&self, node: &Node, index: &HashMap<(String, String), Vec<(u64, u64)>>) -> Vec<(u64, u64)> {
         let here = self.diagram().map(|d| d.id);
         let mut seen: Vec<(u64, u64)> = match_key(node).and_then(|k| index.get(&k)).map_or(vec![], |v| v.iter().copied().filter(|(d, _)| Some(*d) != here).collect());
-        // Sorted by diagram name ignoring case, as the reference app lists a shape's other views.
+        // Sorted by diagram name ignoring case.
         let name = |id: u64| self.project.diagrams.iter().find(|d| d.id == id).map(|d| d.name.to_lowercase()).unwrap_or_default();
         seen.sort_by_cached_key(|&(d, _)| name(d));
         seen
@@ -2609,7 +2602,7 @@ impl App {
         });
     }
 
-    /// Named details: a use case always offers the reference set (ID, level, status,
+    /// Named details: a use case always offers the standard set (ID, level, status,
     /// preconditions...); any shape shows the details it was opened with and can get more.
     fn node_details(&mut self, ui: &mut egui::Ui, node: &Node) {
         let id = node.id;
@@ -2707,7 +2700,7 @@ impl App {
         self.node_details(ui, &node);
         field_label(ui, "Fill");
         ui.horizontal(|ui| {
-            let mut c = render::node_fill(&node, &spec);
+            let mut c = render::node_fill(&node, &spec, &self.palette());
             let r = egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::OnlyBlend);
             if r.clicked() {
                 self.checkpoint();
@@ -2772,7 +2765,7 @@ impl App {
             choices.insert(0, edge.elem.clone());
         }
         let mut chosen = edge.elem.clone();
-        // A message offers the reference message types, under its names.
+        // A message offers the standard message types.
         let message = interop::MESSAGE_TYPES.iter().find(|(_, t, _)| *t == edge.elem);
         let shown = message.map_or(spec.label.clone(), |(label, _, _)| label.to_string());
         egui::ComboBox::from_id_salt(("edge-type", id)).selected_text(shown).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
@@ -2811,7 +2804,7 @@ impl App {
         let mut doc = edge.doc.clone();
         let r = ui.add(egui::TextEdit::multiline(&mut doc).margin(FIELD_MARGIN).desired_rows(3).desired_width(f32::INFINITY));
         self.text_changed(r, |app| app.update_edge(id, |e| e.doc = doc));
-        // Like the reference per-connector menu: "Follow Diagram" first, then the five styles.
+        // "Follow Diagram" first, then the five styles.
         field_label(ui, "Style");
         let current = self.diagram().and_then(|d| d.edge(id)).and_then(|e| e.style);
         let mut style = current;
@@ -2870,8 +2863,7 @@ impl App {
             // listener (see pinch.rs). "Scroll zooms" turns two-finger up/down scrolling into zoom
             // for touchpads that can't pinch.
             let (scroll, zoom_delta, hover, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos(), i.modifiers.shift));
-            // A mouse wheel's Ctrl + notch zooms by the reference flat step around the pointer
-            //.
+            // A mouse wheel's Ctrl + notch zooms by a flat step around the pointer.
             let notches: f32 = ui.input(|i| {
                 i.events
                     .iter()
@@ -3555,7 +3547,7 @@ impl App {
                     search.request_focus();
                 }
                 if search.changed() {
-                    // Typing starts a new pick, like the reference list.
+                    // Typing starts a new pick.
                     nd.chosen = None;
                 }
                 ui.add_space(6.0);
@@ -3848,10 +3840,8 @@ fn field(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).desired_width(f32::INFINITY).margin(FIELD_MARGIN)
 }
 
-/// The original's search box is a pill: its corners are as round as it is tall (30 px), and
-/// the pointer passing over it changes nothing (vpplatform `v.crr.bl`: `fillRoundRect` and
-/// `drawRoundRect` with arc `f` = 30 in `paintComponent`, `static {}` bytecode 8-13; empty
-/// `mouseEntered`/`mouseExited`).
+/// The search box is a pill: its corners are as round as it is tall (30 px), and the pointer
+/// passing over it changes nothing.
 const SEARCH_HEIGHT: f32 = 30.0;
 
 /// A full-width search box, round at both ends.
@@ -3982,9 +3972,8 @@ enum Icon {
 
 /// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
 /// draws it in a given colour (on a coloured bar, say) rather than the usual icon grey.
-/// How far a pressed button's picture moves down and right, in points: the original's toolbar
-/// painter adds 1 to the icon and text position while the button is armed, pressed or selected
-/// (vpplatform `v.bsd.q.a(Graphics, JComponent, v.bsd.u)`, bytecode 112-145).
+/// How far a pressed button's picture moves down and right, in points, while the button is
+/// armed, pressed or selected.
 const PRESS_SHIFT: f32 = 1.0;
 
 fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Option<Color32>) -> egui::Response {
@@ -4001,8 +3990,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
         (None, true) => icon_ink(dark),
         (None, false) => muted(dark).gamma_multiply(0.5),
     };
-    // A pressed button's picture sinks by a point, down and to the right, as the original's
-    // toolbar buttons do.
+    // A pressed button's picture sinks by a point, down and to the right.
     let pressed = enabled && resp.is_pointer_button_down_on();
     let c = rect.center() + if pressed { vec2(PRESS_SHIFT, PRESS_SHIFT) } else { Vec2::ZERO };
     draw_icon(p, c, icon, colour);
@@ -4574,10 +4562,7 @@ impl Prefs {
         }
     }
 
-    /// Settings saved with an older arrangement show the properties bar again, as the original
-    /// shows its Property pane again when its saved layout is older than the current one
-    /// (lib01 `v.axy.az.a(v.drn.x, DockingManager, String, int, v.ddc.ap)`: below layout
-    /// 20171026 a hidden "Property" frame is made visible, bytecode 2-29).
+    /// Settings saved with an older arrangement show the properties bar again.
     fn upgrade_layout(mut self) -> Self {
         if self.layout < LAYOUT_VERSION {
             self.hide_right = false;
@@ -4589,12 +4574,13 @@ impl Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
+        // A first start is Mono in the dark, with the grid showing.
         Prefs {
-            dark: false,
+            dark: true,
             look: theme::Look::default(),
             system_theme: false,
             ui_scale: 1.0,
-            show_grid: false,
+            show_grid: true,
             snap: false,
             grid: GRID,
             show_props: false,
@@ -4624,20 +4610,19 @@ impl Default for Prefs {
 
 const MINIMAP_TIP: &str = "An overview in the canvas corner while part of the diagram is out of view. Click it or drag its frame to go there.";
 
-/// Interface sizes offered in Settings: the reference steps 1, 1.25, 1.5, 1.75 and 2, plus a few
+/// Interface sizes offered in Settings: the steps 1, 1.25, 1.5, 1.75 and 2, plus a few
 /// smaller and in-between sizes.
 const UI_SCALES: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
-/// Grid spacings offered in Settings (the reference default is 10).
+/// Grid spacings offered in Settings (10 by default).
 const GRID_SIZES: [f32; 5] = [5.0, 10.0, 20.0, 25.0, 50.0];
 /// Autosave choices in Settings: the longest wait in minutes after the first unsaved change
-/// (0 is off). The reference app waits at most 2 minutes.
+/// (0 is off).
 const AUTOSAVE_MINUTES: [u32; 5] = [0, 1, 2, 5, 10];
 /// Autosave comes this long after the last change.
 const AUTOSAVE_IDLE_SECS: f64 = 10.0;
 /// Pasting or duplicating more shapes than this shows a notice first.
 const BIG_PASTE: usize = 1000;
-/// Size in screen pixels of the badge on shapes that open another diagram (as the reference
-/// on-shape icon, 12 x 12).
+/// Size in screen pixels of the badge on shapes that open another diagram (12 x 12).
 const LINK_BADGE: f32 = 12.0;
 /// Elements that count as the same shape across diagrams when their names match.
 const PACKAGE_LIKE: [&str; 3] = ["Package", "Model", "Subsystem"];
@@ -4703,7 +4688,7 @@ struct Find {
     picked: usize,
     /// Scroll the picked result into view (after the arrow keys moved it).
     reveal: bool,
-    /// Match capitals exactly (off: any case, as in the reference app's Find).
+    /// Match capitals exactly (off: any case).
     case: bool,
     /// Only whole words: the match may not touch another word character on either side.
     whole: bool,
@@ -4734,7 +4719,7 @@ impl From<&str> for FindQuery {
 }
 
 /// A character that belongs to a word for "Whole words": a letter, a digit or one of `@#$^_,
-/// as the reference app's Find counts them.
+/// as Find counts them.
 fn word_char(c: char) -> bool {
     c.is_alphanumeric() || "`@#$^_".contains(c)
 }
@@ -5351,7 +5336,7 @@ mod tests {
 
         assert_eq!(match_range("Größe der Bücher", &"bü".into()), Some(12..15));
         assert_eq!(match_range("İstanbul", &"stan".into()), Some(2..6));
-        // Match case and whole words, with the reference app's word characters.
+        // Match case and whole words, with Find's word characters.
         assert_eq!(match_range("Book bookCase", &FindQuery::new("book", true, false)), Some(5..9));
         assert_eq!(match_range("Book", &FindQuery::new("book", true, false)), None);
         assert_eq!(match_range("bookCase Book", &FindQuery::new("book", false, true)), Some(9..13));
@@ -5397,8 +5382,9 @@ mod tests {
         for e in ["BPStartEvent", "BPIntermediateEvent", "BPEndEvent"] {
             assert_eq!(cat.spec(e).size, vec2(event[0], event[1]), "{e}");
         }
-        assert!(!sheet("snap_to_grid_default").as_bool().unwrap() && !sheet("show_grid_default").as_bool().unwrap());
-        // Use case details follow the reference template, in order, with its choice lists.
+        // Snapping starts off as on the sheet; the grid is shown from the start, on purpose.
+        assert!(!sheet("snap_to_grid_default").as_bool().unwrap() && !Prefs::default().snap && Prefs::default().show_grid);
+        // Use case details follow the standard template, in order, with its choice lists.
         let list = |k: &str| sheet(k).as_str().unwrap().split('|').map(String::from).collect::<Vec<_>>();
         let detail = |k: &str| match model::USE_CASE_DETAILS.iter().find(|(n, _)| *n == k).map(|(_, kind)| kind) {
             Some(model::DetailKind::Choice(c)) => c.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
@@ -5502,7 +5488,7 @@ mod tests {
     #[test]
     fn undo_limit_and_snapping_behave() {
         let mut app = App::new(None, None);
-        assert!(!app.snap && !app.show_grid, "snapping and the grid start off");
+        assert!(!app.snap && app.show_grid && app.dark, "snapping starts off; the grid shows, in the dark");
         app.snap = true;
         for i in 0..(UNDO_LIMIT + 15) {
             app.add_node("Class", pos2(13.0 + i as f32, 27.0));
@@ -5511,7 +5497,7 @@ mod tests {
         let n = app.diagram().unwrap().nodes.last().unwrap();
         assert_eq!(n.rect[0] % GRID, 0.0);
         assert_eq!(n.rect[1] % GRID, 0.0);
-        // A new class starts at the reference 80x40 and grows to fit its text.
+        // A new class starts at 80x40 and grows to fit its text.
         assert!(n.rect[2] >= 80.0 && n.rect[3] >= render::min_height(n, &app.cat.spec("Class")));
         let before = app.diagram().unwrap().nodes.len();
         app.do_undo();
@@ -5614,7 +5600,7 @@ mod name_tests {
     use super::name_matches;
 
     #[test]
-    fn diagram_names_match_like_the_reference() {
+    fn diagram_names_match_any_case_and_wildcards() {
         assert!(name_matches("Checkout process", "checkout PROCESS"));
         assert!(!name_matches("Checkout", "Checkout process"));
         assert!(name_matches("Online shop*", "Online shop – classes"));

@@ -1371,14 +1371,12 @@ impl App {
     fn fit_target(&self) -> Option<(Vec2, f32)> {
         let Some(b) = self.diagram().and_then(|d| d.bounds()) else { return Some((vec2(40.0, 40.0), 1.0)) };
         let b = b.expand2(b.size() / 20.0);
-        // The breadcrumb stands on the top of the board: the diagram fits below it.
-        let top = chrome::CRUMB_ROOM.min(self.canvas_rect.height() / 4.0);
-        let avail = self.canvas_rect.size() - vec2(0.0, top);
+        let avail = self.canvas_rect.size();
         if avail.x <= 0.0 || avail.y <= 0.0 || b.width() <= 0.0 || b.height() <= 0.0 {
             return None;
         }
         let zoom = (avail.x / b.width()).min(avail.y / b.height()).clamp(ZOOM_MIN, ZOOM_MAX);
-        Some((avail / 2.0 + vec2(0.0, top) - b.center().to_vec2() * zoom, zoom))
+        Some((avail / 2.0 - b.center().to_vec2() * zoom, zoom))
     }
 
     /// Fit the diagram in the window, at once.
@@ -1848,7 +1846,7 @@ impl App {
 
             // The buttons on the right always fit; "Unsaved changes" only gets the room that is
             // left. (Measured from the cursor: a row's available width can be the whole row.)
-            const ACTIONS: f32 = 150.0;
+            const ACTIONS: f32 = 390.0;
             const UNSAVED: f32 = 124.0;
             let unsaved = self.dirty() && ui.max_rect().right() - ui.cursor().left() - ACTIONS > UNSAVED;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.save_group(ui, unsaved));
@@ -1878,6 +1876,20 @@ impl App {
         if icon_button(ui, Icon::Undo, !self.undo.is_empty(), &format!("Undo ({})", self.keys.text(Action::Undo)), None).clicked() {
             self.do_undo();
         }
+        self.project_chip(ui);
+    }
+
+    /// The open project's name, in a small pill on the bar.
+    fn project_chip(&mut self, ui: &mut egui::Ui) {
+        const WIDEST: f32 = 220.0;
+        let dark = self.dark;
+        ui.add_space(10.0);
+        let text = egui::WidgetText::from(RichText::new(&self.project.name).size(13.0).color(theme::bar_ink(dark)));
+        let galley = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), WIDEST, egui::TextStyle::Body);
+        let (r, resp) = ui.allocate_exact_size(galley.size() + vec2(20.0, 8.0), Sense::hover());
+        ui.painter().rect(r, 6.0, theme::card_fill(dark), Stroke::new(1.0, theme::card_rim(dark)), egui::StrokeKind::Inside);
+        ui.painter().galley(r.center() - galley.size() / 2.0, galley, theme::bar_ink(dark));
+        resp.on_hover_text(format!("Project: {}", self.project.name));
     }
 
     /// Every way out of VisualCraft in one place: pictures and other diagram formats.

@@ -1,5 +1,5 @@
 //! What stands around the board: a slim rail of icons with a compact list panel beside it on the
-//! left, the properties bar at the left, the right or the bottom, and the breadcrumb and the zoom
+//! left, the properties bar at the left, the right or the bottom, and the zoom
 //! on the board. The bars are solid, flat cards; the list panel and the properties bar are made
 //! wider or narrower by dragging their inner edge.
 //!
@@ -38,8 +38,6 @@ const ZOOM_MARGIN: f32 = 12.0;
 const ZOOM_HEIGHT: f32 = 34.0;
 /// How far the minimap is lifted to stand clear of the zoom pill under it.
 pub(super) const MINIMAP_LIFT: f32 = ZOOM_HEIGHT + 6.0;
-/// The room the breadcrumb takes on the top of the board, kept clear when the diagram is fitted.
-pub(super) const CRUMB_ROOM: f32 = 52.0;
 
 /// The rail is only as tall as its buttons need.
 fn rail_height() -> f32 {
@@ -110,7 +108,7 @@ fn float_card(ctx: &egui::Context, id: &str, rect: Rect, frame: egui::Frame, edg
         .inner
 }
 
-/// A small solid pill over the board (the zoom, the breadcrumb).
+/// A small solid pill over the board (the zoom).
 fn chip_frame(dark: bool) -> egui::Frame {
     egui::Frame::new().fill(theme::card_fill(dark)).stroke(Stroke::new(1.0, theme::card_rim(dark))).corner_radius(10).inner_margin(egui::Margin::symmetric(4, 3))
 }
@@ -158,7 +156,8 @@ impl App {
             slot(ui, "right-at-bottom", props_h + 8.0, Edge::Top);
         }
         let middle = ui.available_rect_before_wrap();
-        let (top, bottom) = (board.top() + 10.0, board.bottom() - 2.0);
+        // The bars stand close under the top bar, as in the example.
+        let (top, bottom) = (board.top() + 4.0, board.bottom() - 2.0);
 
         // Where every card lies.
         let x = left.left() + 10.0;
@@ -242,7 +241,6 @@ impl App {
                 }
             }
         }
-        self.crumb_chip(ctx, middle);
         self.zoom_pill(ctx, middle);
     }
 
@@ -500,36 +498,6 @@ impl App {
                     ui.add_space(21.0);
                     self.diagram_settings(ui);
                 }
-            });
-        });
-    }
-
-    /// Where you are, centred on top of the board: the project, then the open diagram.
-    fn crumb_chip(&mut self, ctx: &egui::Context, board: Rect) {
-        let dark = self.dark;
-        let Some((name, kind)) = self.diagram().map(|d| (d.name.clone(), d.kind.clone())) else { return };
-        // Each name gets up to half of the room; with little room the chip is left out.
-        let each = ((board.width() - 140.0) / 2.0).min(260.0);
-        if each < 60.0 {
-            return;
-        }
-        let project = self.project.name.clone();
-        egui::Area::new(egui::Id::unique("crumb-chip")).order(egui::Order::Background).pivot(Align2::CENTER_TOP).fixed_pos(pos2(board.center().x, board.top() + 10.0)).show(ctx, |ui| {
-            chip_frame(dark).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let words = |ui: &mut egui::Ui, text: String, colour: Color32| {
-                        let galley = egui::WidgetText::from(RichText::new(text).size(13.0).color(colour)).into_galley(ui, Some(egui::TextWrapMode::Truncate), each, egui::TextStyle::Body);
-                        let (r, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                        ui.painter().galley(r.min, galley, colour);
-                    };
-                    words(ui, project, muted(dark));
-                    let (r, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
-                    draw_icon(ui.painter(), r.center(), Icon::ChevronRight, muted(dark));
-                    let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                    paint_kind_glyph(ui.painter(), r, &kind, icon_ink(dark));
-                    words(ui, name, ui.visuals().strong_text_color());
-                });
             });
         });
     }

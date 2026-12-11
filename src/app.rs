@@ -425,6 +425,7 @@ impl App {
             text_pane_width: self.text.width,
             text_lang: self.text.lang,
             shortcuts: self.keys,
+            layout: LAYOUT_VERSION,
         }
     }
 
@@ -4449,6 +4450,27 @@ struct Prefs {
     text_lang: interop::live::Lang,
     /// Shortcuts the person changed; the rest keep their defaults.
     shortcuts: Keymap,
+    /// Which arrangement of the bars these settings were saved with. A file from before it
+    /// existed reads as 0.
+    #[serde(default)]
+    layout: u32,
+}
+
+/// The arrangement of the bars: 1 is the icon rail with a movable properties bar (0.8.3).
+const LAYOUT_VERSION: u32 = 1;
+
+impl Prefs {
+    /// Settings saved with an older arrangement show the properties bar again, as the original
+    /// shows its Property pane again when its saved layout is older than the current one
+    /// (lib01 `v.axy.az.a(v.drn.x, DockingManager, String, int, v.ddc.ap)`: below layout
+    /// 20171026 a hidden "Property" frame is made visible, bytecode 2-29).
+    fn upgrade_layout(mut self) -> Self {
+        if self.layout < LAYOUT_VERSION {
+            self.hide_right = false;
+            self.layout = LAYOUT_VERSION;
+        }
+        self
+    }
 }
 
 impl Default for Prefs {
@@ -4477,6 +4499,7 @@ impl Default for Prefs {
             text_pane_width: textpane::DEFAULT_WIDTH,
             text_lang: interop::live::Lang::Mermaid,
             shortcuts: Keymap::default(),
+            layout: LAYOUT_VERSION,
         }
     }
 }
@@ -4506,7 +4529,8 @@ const NOT_LINKED: [&str; 4] = ["Note", "Comment", "Text", "Constraint"];
 fn load_prefs() -> Prefs {
     config_dir()
         .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str::<Prefs>(&s).ok())
+        .map(Prefs::upgrade_layout)
         .unwrap_or_default()
 }
 
@@ -5075,6 +5099,20 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings saved before the icon-rail layout show the properties bar again; settings saved
+    /// with it keep the bar hidden if it was.
+    #[test]
+    fn older_layout_shows_the_properties_again() {
+        let old: Prefs = serde_json::from_str(r#"{"hide_right": true, "hide_left": true}"#).unwrap();
+        assert_eq!(old.layout, 0);
+        let old = old.upgrade_layout();
+        assert!(!old.hide_right, "the properties bar is shown again");
+        assert!(old.hide_left, "the left bar keeps its choice");
+        assert_eq!(old.layout, LAYOUT_VERSION);
+        let now: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { hide_right: true, ..Prefs::default() }).unwrap()).unwrap();
+        assert!(now.upgrade_layout().hide_right, "a current file keeps the bar hidden");
+    }
 
     /// Where the bars are is remembered: the properties' side and both bars' hidden state go
     /// through the settings file and back; a file from before the layout or the looks existed

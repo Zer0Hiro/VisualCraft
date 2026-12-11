@@ -455,8 +455,15 @@ fn element(cat: &Catalog, kind: &str, name: &str, edge: bool) -> Result<String, 
     let offered: Vec<String> = cat.diagram(kind).map(|d| d.elements.clone()).unwrap_or_default();
     let fits = |e: &String| cat.spec(e).is_edge() == edge;
     let squash = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    if let Some(e) = offered.iter().filter(|e| fits(e)).find(|e| squash(e) == squash(name) || squash(&cat.spec(e).label) == squash(name)) {
+    let named = |e: &&String| squash(e) == squash(name) || squash(&cat.spec(e).label) == squash(name);
+    if let Some(e) = offered.iter().filter(|e| fits(e)).find(named) {
         return Ok(e.clone());
+    }
+    // The reference sends a connector type given to "create shape" down its connector path
+    // (`v.bgi.ba.createDiagramElement`, `v.mm.isConnector`); a connector needs its two ends here,
+    // so the agent is pointed at the tool that takes them.
+    if let Some(e) = offered.iter().filter(|e| !fits(e)).find(named) {
+        return Err(if edge { format!("{e} is a shape, not a connector: add it with add_shape") } else { format!("{e} is a connector, not a shape: draw it with connect, giving from and to") });
     }
     let names: Vec<&str> = offered.iter().filter(|e| fits(e)).map(String::as_str).collect();
     Err(format!("A {kind} has no {} called \"{name}\". It offers: {}", if edge { "connector" } else { "shape" }, names.join(", ")))
@@ -591,6 +598,8 @@ mod tests {
         let wrong = rpc(&cat, "tools/call", json!({"name": "add_shape", "arguments": {"project": project, "diagram": "Shop", "element": "Lifeline"}}));
         assert_eq!(wrong["result"]["isError"], true);
         assert!(wrong["result"]["content"][0]["text"].as_str().unwrap().contains("It offers"));
+        let edge = rpc(&cat, "tools/call", json!({"name": "add_shape", "arguments": {"project": project, "diagram": "Shop", "element": "Association"}}));
+        assert!(edge["result"]["content"][0]["text"].as_str().unwrap().contains("use connect") || edge["result"]["content"][0]["text"].as_str().unwrap().contains("with connect"));
 
         let added = tool_call(&cat, "import_text", json!({"project": project, "format": "mermaid", "text": "flowchart TD\n  A[Start] --> B[End]"}));
         assert_eq!(added["added"].as_array().unwrap().len(), 1);

@@ -23,7 +23,7 @@ One small app. No Java, no account, no internet needed.
 
 <br>
 
-![VisualCraft in the Mono style, showing a class diagram](docs/screenshots/mono.png)
+![VisualCraft in its default look, Mono dark with the grid, showing a class diagram](docs/screenshots/mono.png)
 
 </div>
 
@@ -37,12 +37,14 @@ One small app. No Java, no account, no internet needed.
 - **Live text editor** (`Ctrl T`): write Mermaid or PlantUML beside the canvas and watch the diagram follow.
 - **Minimap** for big diagrams, undo and redo, copy and paste, autosave.
 - **From code and back**: draw a class diagram from Java, Python or TypeScript, or turn one into starter code. Open a `.sql` file to get an ER diagram.
-- **Three styles, light and dark**: the clean black-and-white **Mono** default, the colourful Soft, or [Catppuccin](https://catppuccin.com) (Latte and Mocha), picked in Settings, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
+- **Three styles, light and dark**: it starts in **Mono** dark with the dot grid on, a calm black-and-white look where plain shapes are a neutral grey. Switch to Mono light, the colourful Soft, or [Catppuccin](https://catppuccin.com) (Latte and Mocha) in Settings, with short animations (turn them off with *Reduce motion* in Settings) and interface sizes from 80 % to 200 %.
 - **Your layout**: a slim icon rail, a resizable shapes list, and a properties bar you can drag wider, hide, or snap to the left, the right or the bottom.
 - **AI agents welcome**: a built-in MCP server lets Claude, Cursor and other agents draw and edit your diagrams.
 - **Works offline**: your diagrams are plain files on your computer.
 
 ## 📸 Screenshots
+
+The default look: Mono, dark, with the grid on.
 
 | Class diagram | Activity diagram |
 | :---: | :---: |
@@ -50,8 +52,9 @@ One small app. No Java, no account, no internet needed.
 | **Sequence diagram** | **Use case diagram** |
 | ![Sequence diagram](docs/screenshots/sequence-diagram.png) | ![Use case diagram](docs/screenshots/use-case-diagram.png) |
 
-| **Mono, dark** | **Soft** |
-| ![Mono style, dark](docs/screenshots/mono-dark.png) | ![Soft style](docs/screenshots/soft.png) |
+| Mono, light | Soft |
+| :---: | :---: |
+| ![Mono style, light](docs/screenshots/mono-light.png) | ![Soft style](docs/screenshots/soft.png) |
 | **Catppuccin Mocha** | |
 | ![Catppuccin Mocha](docs/screenshots/catppuccin.png) | |
 

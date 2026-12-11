@@ -537,53 +537,22 @@ impl View {
     }
 }
 
-/// Paints what lies under a pane of glass at `area` (on the screen): the shapes that reach into
-/// it, without their words, smeared `spread` points to every side so that only a soft outline of
-/// each is left. There is no real blur to be had, so the shapes are drawn many times, faintly, a
-/// little apart: `copies` times, each drawn at `strength`.
-pub fn paint_soft(painter: &Painter, items: &[Item], view: &View, area: Rect, spread: f32, copies: usize, strength: f32) {
-    let reach = area.expand(spread + 2.0);
-    // Filled shapes are smeared without their outlines, which would show as stripes; lines that
-    // enclose nothing are drawn once, wide and faint.
-    let (mut bodies, mut lines) = (Vec::new(), Vec::new());
-    for it in items {
-        let Item::Poly { pts, closed, fill, stroke } = it else { continue };
-        if !reach.intersects(Rect::from_points(&pts.iter().map(|p| view.to_screen(*p)).collect::<Vec<_>>())) {
-            continue;
-        }
-        match (fill, stroke) {
-            (Some(f), _) if *closed && f.a() > 0 => bodies.push(Item::Poly { pts: pts.clone(), closed: true, fill: Some(*f), stroke: None }),
-            (_, Some((w, c, _))) => {
-                // A wide faint line with a narrower one inside it: darkest along the middle.
-                for (width, strength) in [(1.3, 0.09), (0.6, 0.12)] {
-                    let wide = (w * view.zoom).max(spread * width) / view.zoom;
-                    lines.push(Item::Poly { pts: pts.clone(), closed: *closed, fill: None, stroke: Some((wide, c.gamma_multiply(strength), Dash::Solid)) });
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut soft = painter.with_clip_rect(area);
-    paint(&soft, &lines, view);
-    if bodies.is_empty() {
-        return;
-    }
-    soft.multiply_opacity(strength);
-    // Copies spread evenly over a disc, each turned by the golden angle from the last, so no two
-    // of them line up and the edge of a shape fades out smoothly.
-    for i in 0..copies {
-        let radius = spread * ((i as f32 + 0.5) / copies as f32).sqrt();
-        let a = i as f32 * 2.399_963;
-        paint(&soft, &bodies, &View { pan: view.pan + vec2(a.cos(), a.sin()) * radius, ..*view });
-    }
-}
+/// Text sizes on the board are rounded to this step (in points), so zooming reuses a handful of
+/// font sizes instead of making the font cache draw every letter again at each new zoom.
+const TEXT_SIZE_STEP: f32 = 0.5;
 
 pub fn paint<'a>(painter: &Painter, items: impl IntoIterator<Item = &'a Item>, view: &View) {
     let z = view.zoom;
+    // What lies outside the visible board is skipped before any work is done on it.
+    let clip = painter.clip_rect();
     for it in items {
         match it {
             Item::Poly { pts, closed, fill, stroke } => {
                 let sp: Vec<Pos2> = pts.iter().map(|p| view.to_screen(*p)).collect();
+                let reach = stroke.map_or(1.0, |(w, ..)| w * z + 2.0);
+                if !clip.intersects(Rect::from_points(&sp).expand(reach)) {
+                    continue;
+                }
                 if let (Some(f), true) = (fill, *closed) {
                     if f.a() > 0 && sp.len() >= 3 {
                         let mut mesh = egui::Mesh::default();
@@ -620,6 +589,14 @@ pub fn paint<'a>(painter: &Painter, items: impl IntoIterator<Item = &'a Item>, v
                 if text.is_empty() {
                     continue;
                 }
+                // A generous box around where the text can reach, from its anchor.
+                let lines = text.lines().count().max(1) as f32;
+                let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+                let across = wrap.map_or(longest * size * 0.7, |w| w * z) + size * 2.0;
+                let reach = across.max(lines * size * 1.4 + size * 2.0);
+                if !clip.intersects(Rect::from_center_size(view.to_screen(*pos), Vec2::splat(reach * 2.0))) {
+                    continue;
+                }
                 if size < 3.0 {
                     // Too small to read: a faint bar per line, so zoomed-out diagrams still show
                     // where the text is, as the reference app does.
@@ -652,6 +629,7 @@ pub fn paint<'a>(painter: &Painter, items: impl IntoIterator<Item = &'a Item>, v
                     }
                     continue;
                 }
+                let size = (size / TEXT_SIZE_STEP).round() * TEXT_SIZE_STEP;
                 let font = FontId::new(size, FontFamily::Proportional);
                 let wrap_w = wrap.map(|w| w * z).unwrap_or(f32::INFINITY);
                 let mut job = egui::text::LayoutJob::simple(text.clone(), font, *color, wrap_w);

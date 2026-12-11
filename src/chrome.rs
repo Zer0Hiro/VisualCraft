@@ -1,15 +1,28 @@
 //! What stands around the board: a slim rail of icons with a compact list panel beside it on the
-//! left, the properties bar on either side, and the breadcrumb and the zoom floating on the board.
+//! left, the properties bar at the left, the right or the bottom, and the breadcrumb and the zoom
+//! on the board. The bars are solid, flat cards; the list panel and the properties bar are made
+//! wider or narrower by dragging their inner edge.
 //!
 //! The rules the bars follow come from the original program: a hidden bar never opens because
 //! the pointer passes over where it was, only from its icon or its shortcut; a bar glides to its
 //! new place only while motion isn't reduced; and where the bars are is remembered.
 use super::*;
 
-/// How wide the rail, the list panel and the properties bar are.
+/// How wide the rail is, and how wide the list panel and the properties bar are (and how tall the
+/// properties bar is at the bottom of the board) until the person drags their edges.
 const RAIL: f32 = 44.0;
-const PANEL: f32 = 196.0;
-const PROPS: f32 = 244.0;
+pub(super) const PANEL: f32 = 196.0;
+pub(super) const PROPS: f32 = 244.0;
+pub(super) const PROPS_HEIGHT: f32 = 260.0;
+/// The narrowest and the widest the list panel and the properties bar get, and the lowest and
+/// the tallest the properties bar gets at the bottom.
+const PANEL_RANGE: (f32, f32) = (160.0, 420.0);
+const PROPS_RANGE: (f32, f32) = (220.0, 520.0);
+const HEIGHT_RANGE: (f32, f32) = (140.0, 520.0);
+/// How much of a bar's inner edge takes hold of it for resizing.
+const EDGE_GRIP: f32 = 5.0;
+/// How much of the board's height, from its bottom, drops the dragged properties bar there.
+const BOTTOM_DROP: f32 = 0.22;
 /// A button on the rail, the gap between two, and the room the rule between its two groups takes.
 const RAIL_BUTTON: f32 = 34.0;
 const RAIL_GAP: f32 = 4.0;
@@ -31,36 +44,63 @@ fn rail_height() -> f32 {
     RAIL_BUTTONS as f32 * (RAIL_BUTTON + RAIL_GAP) + RAIL_RULE + 2.0 * RAIL_PAD as f32
 }
 
-fn card(dark: bool, side: i8, top: i8, bottom: i8) -> egui::Frame {
-    egui::Frame::new().fill(theme::glass_fill(dark)).stroke(Stroke::new(1.0, theme::glass_rim(dark))).corner_radius(CARD_ROUND).shadow(theme::card_shadow(dark)).inner_margin(egui::Margin { left: side, right: side, top, bottom })
+/// The sizes of the bars within what they allow: the list panel's width, the properties bar's
+/// width and its height at the bottom. A size that is no number at all gets the usual one.
+pub(super) fn bar_sizes(left: f32, props: f32, height: f32) -> (f32, f32, f32) {
+    let within = |v: f32, (low, high): (f32, f32), usual: f32| if v.is_finite() { v.clamp(low, high) } else { usual };
+    (within(left, PANEL_RANGE, PANEL), within(props, PROPS_RANGE, PROPS), within(height, HEIGHT_RANGE, PROPS_HEIGHT))
 }
 
-/// A glass card over the board at `rect`.
-fn float_card(ctx: &egui::Context, id: &str, rect: Rect, frame: egui::Frame, dark: bool, body: &mut dyn FnMut(&mut egui::Ui)) {
-    egui::Area::new(egui::Id::unique(id)).order(egui::Order::Background).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
-        ui.set_min_size(rect.size());
-        ui.set_max_size(rect.size());
-        let sheen = ui.painter().add(egui::Shape::Noop);
-        let shown = frame.show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            body(ui)
-        });
-        // Light falls on the top of the glass and fades out a little way down.
-        let top = Rect::from_min_size(shown.response.rect.min, vec2(shown.response.rect.width(), 120.0f32.min(rect.height()))).shrink2(vec2(CARD_ROUND as f32, 1.0));
-        let (lit, clear) = (Color32::from_white_alpha(theme::glass_sheen(dark)), Color32::TRANSPARENT);
-        let mut mesh = egui::Mesh::default();
-        for (at, colour) in [(top.left_top(), lit), (top.right_top(), lit), (top.left_bottom(), clear), (top.right_bottom(), clear)] {
-            mesh.colored_vertex(at, colour);
-        }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(1, 2, 3);
-        ui.painter().set(sheen, egui::Shape::mesh(mesh));
-    });
+/// The edge of a card that resizes it.
+#[derive(Clone, Copy, PartialEq)]
+enum Edge {
+    Left,
+    Right,
+    Top,
+}
+
+/// A bar beside the board: solid and flat, with a thin line around it.
+fn card(dark: bool, side: i8, top: i8, bottom: i8) -> egui::Frame {
+    egui::Frame::new().fill(theme::card_fill(dark)).stroke(Stroke::new(1.0, theme::card_rim(dark))).corner_radius(CARD_ROUND).inner_margin(egui::Margin { left: side, right: side, top, bottom })
+}
+
+/// A card over the board at `rect`. With an `edge`, a narrow strip along that edge can be
+/// dragged to resize the card: its response comes back.
+fn float_card(ctx: &egui::Context, id: &str, rect: Rect, frame: egui::Frame, edge: Option<Edge>, body: &mut dyn FnMut(&mut egui::Ui)) -> Option<egui::Response> {
+    egui::Area::new(egui::Id::unique(id))
+        .order(egui::Order::Background)
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .show(ctx, |ui| {
+            ui.set_min_size(rect.size());
+            ui.set_max_size(rect.size());
+            frame.show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                body(ui)
+            });
+            let edge = edge?;
+            // The strip lies inside the card, clear of its round corners; added last, it is
+            // above whatever the card holds there.
+            let (strip, line) = match edge {
+                Edge::Left => (rect.with_max_x(rect.left() + EDGE_GRIP).shrink2(vec2(0.0, CARD_ROUND as f32)), [rect.left_top(), rect.left_bottom()]),
+                Edge::Right => (rect.with_min_x(rect.right() - EDGE_GRIP).shrink2(vec2(0.0, CARD_ROUND as f32)), [rect.right_top(), rect.right_bottom()]),
+                Edge::Top => (rect.with_max_y(rect.top() + EDGE_GRIP).shrink2(vec2(CARD_ROUND as f32, 0.0)), [rect.left_top(), rect.right_top()]),
+            };
+            let resp = ui.interact(strip, ui.scope_id().with("edge"), Sense::drag());
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(if edge == Edge::Top { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::ResizeHorizontal });
+                let inset = if edge == Edge::Top { vec2(CARD_ROUND as f32, 1.0) } else { vec2(1.0, CARD_ROUND as f32) };
+                let along = |p: Pos2, sign: f32| if edge == Edge::Top { p + vec2(sign * inset.x, inset.y) } else { p + vec2(if edge == Edge::Left { inset.x } else { -inset.x }, sign * inset.y) };
+                ui.painter().line_segment([along(line[0], 1.0), along(line[1], -1.0)], Stroke::new(2.0, if resp.dragged() { accent() } else { theme::edge(ui.visuals().dark_mode) }));
+            }
+            Some(resp)
+        })
+        .inner
 }
 
 /// A small solid pill over the board (the zoom, the breadcrumb).
 fn chip_frame(dark: bool) -> egui::Frame {
-    egui::Frame::new().fill(panel_fill(dark)).stroke(Stroke::new(1.0, theme::glass_rim(dark))).corner_radius(10).shadow(theme::card_shadow(dark)).inner_margin(egui::Margin::symmetric(4, 3))
+    egui::Frame::new().fill(theme::card_fill(dark)).stroke(Stroke::new(1.0, theme::card_rim(dark))).corner_radius(10).inner_margin(egui::Margin::symmetric(4, 3))
 }
 
 impl App {
@@ -70,27 +110,40 @@ impl App {
         let dark = self.dark;
         // The board (grid and diagram) runs under the cards: the slots only hold their place.
         let mut board = ui.available_rect_before_wrap();
-        let slot = |ui: &mut egui::Ui, id: &'static str, w: f32, left: bool| {
-            let panel = if left { egui::Panel::left(id) } else { egui::Panel::right(id) };
-            panel.show_separator_line(false).resizable(false).frame(egui::Frame::NONE).exact_size(w).show(ui, |ui| ui.allocate_space(ui.available_size())).response.rect
+        let slot = |ui: &mut egui::Ui, id: &'static str, size: f32, at: Edge| {
+            let panel = match at {
+                Edge::Left => egui::Panel::left(id),
+                Edge::Right => egui::Panel::right(id),
+                Edge::Top => egui::Panel::bottom(id),
+            };
+            panel.show_separator_line(false).resizable(false).frame(egui::Frame::NONE).exact_size(size).show(ui, |ui| ui.allocate_space(ui.available_size())).response.rect
         };
+        // A small window gets narrower bars than were asked for, so that the board keeps room.
+        let panel_w = self.left_width.min((board.width() - 560.0).max(PANEL_RANGE.0));
+        let props_w = self.props_width.min((board.width() - panel_w - 420.0).max(PROPS_RANGE.0));
+        let props_h = self.props_height.min((board.height() * 0.6).max(HEIGHT_RANGE.0));
         // The rail always stands; the list panel beside it can be hidden.
-        let left = slot(ui, "left", 10.0 + RAIL + if self.hide_left { 4.0 } else { 6.0 + PANEL + 4.0 }, true);
+        let left = slot(ui, "left", 10.0 + RAIL + if self.hide_left { 4.0 } else { 6.0 + panel_w + 4.0 }, Edge::Left);
         let free_left = ui.available_rect_before_wrap().left();
         // On narrow windows the properties only open for a selection, leaving room to draw.
         let props_open = !self.hide_right && (wide || self.show_props || !self.sel.is_empty());
-        if props_open && self.props_left {
-            slot(ui, "right-on-left", 2.0 + PROPS + 6.0, true);
+        let side = self.props_side;
+        if props_open && side == PropsSide::Left {
+            slot(ui, "right-on-left", 2.0 + props_w + 6.0, Edge::Left);
         }
         let before_text = ui.available_rect_before_wrap().left();
         self.text_panel(ui);
         // The text pane is not a card: the board starts beside it when it is open.
         let after_text = ui.available_rect_before_wrap().left();
-        if after_text > before_text + 0.5 {
+        let text_open = after_text > before_text + 0.5;
+        if text_open {
             board.min.x = after_text;
         }
-        if props_open && !self.props_left {
-            slot(ui, "right", 4.0 + PROPS + 10.0, false);
+        if props_open && side == PropsSide::Right {
+            slot(ui, "right", 4.0 + props_w + 10.0, Edge::Right);
+        }
+        if props_open && side == PropsSide::Bottom {
+            slot(ui, "right-at-bottom", props_h + 8.0, Edge::Top);
         }
         let middle = ui.available_rect_before_wrap();
         let (top, bottom) = (board.top() + 10.0, board.bottom() - 2.0);
@@ -99,47 +152,97 @@ impl App {
         let x = left.left() + 10.0;
         let rail = Rect::from_min_size(pos2(x, top), vec2(RAIL, rail_height().min(bottom - top)));
         let panel = (!self.hide_left).then(|| Rect::from_min_max(pos2(x + RAIL + 6.0, top), pos2(left.right() - 4.0, bottom)));
-        // The properties stand at one side of the board, or wherever they are dragged or still
-        // gliding to.
-        let side = |on_left: bool| Rect::from_min_max(pos2(if on_left { free_left + 2.0 } else { board.right() - 10.0 - PROPS }, top), pos2(if on_left { free_left + 2.0 + PROPS } else { board.right() - 10.0 }, bottom));
+        // The properties stand at one side of the board or along its bottom, or wherever they
+        // are dragged or still gliding to.
+        let bottom_left = if text_open { after_text + 8.0 } else { free_left + 2.0 };
+        let home = |at: PropsSide| match at {
+            PropsSide::Left => Rect::from_min_max(pos2(free_left + 2.0, top), pos2(free_left + 2.0 + props_w, bottom)),
+            PropsSide::Right => Rect::from_min_max(pos2(board.right() - 10.0 - props_w, top), pos2(board.right() - 10.0, bottom)),
+            PropsSide::Bottom => Rect::from_min_max(pos2(bottom_left, bottom - props_h), pos2(board.right() - 10.0, bottom)),
+        };
         let props = props_open.then(|| {
-            let home = side(self.props_left);
+            let place = home(side);
             let now = ctx.input(|i| i.time);
             let glide = match self.props_slide {
                 Some((from, since)) if self.motion() && now - since < SNAP_SECS => {
                     ctx.request_repaint();
-                    (from - home.left()) * (1.0 - ease_out_cubic(((now - since) / SNAP_SECS) as f32))
+                    (from - place.min) * (1.0 - ease_out_cubic(((now - since) / SNAP_SECS) as f32))
                 }
                 _ => {
                     self.props_slide = None;
-                    0.0
+                    Vec2::ZERO
                 }
             };
-            let at = home.translate(vec2(self.props_drag.unwrap_or(glide), 0.0));
-            self.props_x = at.left();
+            let mut at = place.translate(self.props_drag.unwrap_or(glide));
+            // Picked up from the bottom it is carried as a small card, not as the whole strip.
+            if self.props_drag.is_some() && side == PropsSide::Bottom {
+                at.set_width(props_w);
+            }
+            self.props_at = at.min;
             let free = Rect::from_min_max(pos2(free_left, board.top()), board.max);
-            self.props_target_left = if self.props_drag.is_some() { at.center().x < free.center().x } else { self.props_left };
-            let ghost = (self.props_target_left != self.props_left).then(|| side(self.props_target_left));
+            self.props_target = match ctx.pointer_latest_pos().filter(|_| self.props_drag.is_some()) {
+                Some(p) if p.y > free.bottom() - free.height() * BOTTOM_DROP => PropsSide::Bottom,
+                Some(p) if p.x < free.center().x => PropsSide::Left,
+                Some(_) => PropsSide::Right,
+                None => side,
+            };
+            let ghost = (self.props_target != side).then(|| home(self.props_target));
             (at, ghost)
         });
-        // The cards are glass: the canvas softens what it paints under each of them.
-        self.glass = [Some(rail), panel, props.map(|(at, _)| at)].into_iter().flatten().collect();
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui, board));
 
-        float_card(ctx, "rail-card", rail, card(dark, 4, RAIL_PAD, RAIL_PAD), dark, &mut |ui| self.rail(ui));
+        float_card(ctx, "rail-card", rail, card(dark, 4, RAIL_PAD, RAIL_PAD), None, &mut |ui| self.rail(ui));
         if let Some(r) = panel {
-            float_card(ctx, "left-card", r, card(dark, 8, 10, 6), dark, &mut |ui| self.list_panel(ui));
+            let edge = float_card(ctx, "left-card", r, card(dark, 8, 10, 6), Some(Edge::Right), &mut |ui| self.list_panel(ui));
+            if let Some(to) = self.edge_pull(edge, r.right(), false) {
+                self.left_width = (to - r.left()).clamp(PANEL_RANGE.0, PANEL_RANGE.1);
+            }
         }
         if let Some((at, ghost)) = props {
-            // While it is dragged, an outline shows the side it will snap to.
+            // While it is dragged, an outline shows where it will snap to.
             if let Some(g) = ghost {
                 let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("props-ghost")));
                 p.rect(g, CornerRadius::same(CARD_ROUND), accent().gamma_multiply(0.12), Stroke::new(1.5, accent()), StrokeKind::Inside);
             }
-            float_card(ctx, "right-card", at, card(dark, 14, 8, 6), dark, &mut |ui| self.props_card(ui));
+            // Its inner edge, the one towards the board, resizes it; not while it is carried.
+            let inner = match side {
+                PropsSide::Left => Edge::Right,
+                PropsSide::Right => Edge::Left,
+                PropsSide::Bottom => Edge::Top,
+            };
+            let still = self.props_drag.is_none() && self.props_slide.is_none();
+            let edge = float_card(ctx, "right-card", at, card(dark, 14, 8, 6), still.then_some(inner), &mut |ui| self.props_card(ui));
+            match side {
+                PropsSide::Left => {
+                    if let Some(to) = self.edge_pull(edge, at.right(), false) {
+                        self.props_width = (to - at.left()).clamp(PROPS_RANGE.0, PROPS_RANGE.1);
+                    }
+                }
+                PropsSide::Right => {
+                    if let Some(to) = self.edge_pull(edge, at.left(), false) {
+                        self.props_width = (at.right() - to).clamp(PROPS_RANGE.0, PROPS_RANGE.1);
+                    }
+                }
+                PropsSide::Bottom => {
+                    if let Some(to) = self.edge_pull(edge, at.top(), true) {
+                        self.props_height = (at.bottom() - to).clamp(HEIGHT_RANGE.0, HEIGHT_RANGE.1);
+                    }
+                }
+            }
         }
         self.crumb_chip(ctx, middle);
         self.zoom_pill(ctx, middle);
+    }
+
+    /// Where the pointer has pulled a card's edge to, while it is dragged: the place of the edge
+    /// (`at`, across the screen or down it) follows the pointer from where it took hold.
+    fn edge_pull(&mut self, edge: Option<egui::Response>, at: f32, down: bool) -> Option<f32> {
+        let edge = edge?;
+        let along = |p: Pos2| if down { p.y } else { p.x };
+        if edge.drag_started() {
+            self.edge_grab = edge.interact_pointer_pos().map_or(0.0, |p| at - along(p));
+        }
+        edge.dragged().then(|| edge.interact_pointer_pos().map(|p| along(p) + self.edge_grab)).flatten()
     }
 
     /// Clicking a shape or a connector opens its properties, even when they were hidden.
@@ -302,8 +405,8 @@ impl App {
         }
     }
 
-    /// The properties under a header with a grip: drag it across the board and it snaps to that
-    /// side.
+    /// The properties under a header with a grip: drag it across the board and it snaps to the
+    /// left, the right or the bottom.
     fn props_card(&mut self, ui: &mut egui::Ui) {
         let dark = self.dark;
         let (rect, grip) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::drag());
@@ -319,21 +422,73 @@ impl App {
         }
         if grip.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            self.props_drag = Some(self.props_drag.unwrap_or(0.0) + grip.drag_delta().x);
+            self.props_drag = Some(self.props_drag.unwrap_or(Vec2::ZERO) + grip.drag_delta());
             self.props_slide = None;
         } else if grip.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         if grip.drag_stopped() && self.props_drag.take().is_some() {
-            self.props_left = self.props_target_left;
-            // It glides from where it was let go to its place at that side.
-            self.props_slide = self.motion().then(|| (self.props_x, ui.input(|i| i.time)));
+            self.props_side = self.props_target;
+            // It glides from where it was let go to its place there.
+            self.props_slide = self.motion().then(|| (self.props_at, ui.input(|i| i.time)));
         }
-        grip.on_hover_text("Drag to the other side of the board");
+        grip.on_hover_text("Drag to the left, the right or the bottom of the board");
         let line = ui.available_rect_before_wrap();
         ui.painter().hline(line.x_range(), line.top() + 3.0, Stroke::new(1.0, hairline(dark)));
         ui.add_space(12.0);
-        self.right_panel(ui);
+        if self.props_side == PropsSide::Bottom && self.props_drag.is_none() {
+            self.props_across(ui);
+        } else {
+            self.right_panel(ui);
+        }
+    }
+
+    /// The properties along the bottom of the board: what is selected and the diagram's own
+    /// settings stand side by side, each scrolling by itself, instead of under each other.
+    fn props_across(&mut self, ui: &mut egui::Ui) {
+        const GAP: f32 = 28.0;
+        const COLUMN: f32 = 400.0;
+        if self.diagram().is_none() {
+            ui.label(RichText::new("No diagram open").weak());
+            return;
+        }
+        let dark = self.dark;
+        let selection = self.has_selection_properties();
+        let size = vec2(((ui.available_width() - GAP) / 2.0).min(COLUMN), ui.available_height());
+        let column = |ui: &mut egui::Ui, id: &str, body: &mut dyn FnMut(&mut egui::Ui)| {
+            ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
+                    body(ui);
+                    ui.add_space(8.0);
+                });
+            });
+        };
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            column(ui, "props-first", &mut |ui| {
+                if !self.selection_properties(ui) {
+                    section(ui, "Diagram");
+                    ui.add_space(4.0);
+                    self.name_fields(ui);
+                }
+            });
+            let (rule, _) = ui.allocate_exact_size(vec2(GAP, size.y), Sense::hover());
+            if selection {
+                ui.painter().vline(rule.center().x, rule.y_range(), Stroke::new(1.0, hairline(dark)));
+            }
+            column(ui, "props-second", &mut |ui| {
+                if selection {
+                    // Level with the heading of the selection, which stands in a taller row.
+                    ui.add_space(10.0);
+                    self.diagram_properties(ui, false);
+                } else {
+                    // Beside the names, under the room their heading takes.
+                    ui.add_space(21.0);
+                    self.diagram_settings(ui);
+                }
+            });
+        });
     }
 
     /// Where you are, centred on top of the board: the project, then the open diagram.

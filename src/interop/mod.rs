@@ -38,6 +38,8 @@ pub enum Format {
 
 impl Format {
     /// Formats offered by File > Export, in menu order.
+    /// What File > Open reads.
+    pub const OPEN: [Format; 8] = [Format::VisualCraft, Format::Vpp, Format::Mermaid, Format::PlantUml, Format::DrawIo, Format::Xmi, Format::Dot, Format::Sql];
     pub const EXPORT: [Format; 5] = [Format::Mermaid, Format::PlantUml, Format::DrawIo, Format::Xmi, Format::Dot];
 
     pub fn label(self) -> &'static str {
@@ -68,7 +70,7 @@ impl Format {
 
     /// Every extension that File > Open understands.
     pub fn all_open_extensions() -> Vec<&'static str> {
-        let mut v: Vec<&str> = [Format::VisualCraft, Format::Vpp, Format::Mermaid, Format::PlantUml, Format::DrawIo, Format::Xmi, Format::Dot, Format::Sql]
+        let mut v: Vec<&str> = Format::OPEN
             .iter()
             .flat_map(|f| f.extensions().iter().copied())
             .collect();

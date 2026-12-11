@@ -380,6 +380,20 @@ pub fn bar_muted(dark: bool) -> Color32 {
     }
 }
 
+/// The names of the menus on the top bar: a quiet grey that turns to full ink under the pointer
+/// and while its menu is open.
+pub fn bar_ink(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0x5e5e5e, 0xa2a2a2);
+    }
+    if catppuccin() {
+        let f = flavour(dark);
+        if dark { f.subtext0 } else { mix(f.subtext1, f.text, 0.6) }
+    } else {
+        soft(dark, 0x44526e, 0xaab6d6)
+    }
+}
+
 /// The hairline around fields and outlined buttons.
 pub fn hairline(dark: bool) -> Color32 {
     if mono() {
@@ -543,70 +557,35 @@ pub fn minimap(dark: bool) -> (Color32, Color32, Color32, Color32) {
     }
 }
 
-/// The glass the side cards are made of: the panel's colour, let through a little so what lies
-/// under a card shows as a soft shape.
-pub fn glass_fill(dark: bool) -> Color32 {
-    let c = panel_fill(dark);
-    // Mono's cards are nearly solid, with only a hint of what lies under them.
-    let alpha = match (mono(), dark) {
-        (true, true) => 206,
-        (true, false) => 214,
-        (false, true) => 180,
-        (false, false) => 194,
-    };
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
-}
-
-/// The thin light line around a pane of glass.
-pub fn glass_rim(dark: bool) -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 30 } else { 215 })
-}
-
-/// The light that falls on the top of a glass card and fades out below it (0 to 255).
-pub fn glass_sheen(dark: bool) -> u8 {
-    if dark {
-        14
+/// The bars beside the board (the rail, the lists, the properties) and the small pills on it:
+/// solid and flat, a shade off the canvas.
+pub fn card_fill(dark: bool) -> Color32 {
+    if mono() {
+        grey(dark, 0xffffff, 0x1c1c1c)
     } else {
-        70
+        panel_fill(dark)
+    }
+}
+
+/// The thin line around one of those bars.
+pub fn card_rim(dark: bool) -> Color32 {
+    if mono() {
+        grey(dark, 0xdedede, 0x2b2b2b)
+    } else {
+        hairline(dark)
     }
 }
 
 /// The inside of a shape's small picture in the list: a tint of the accent, or in Mono the card.
 pub fn picture_fill(dark: bool) -> Color32 {
     if mono() {
-        panel_fill(dark)
+        card_fill(dark)
     } else {
         mix(panel_fill(dark), accent(), if dark { 0.3 } else { 0.2 })
     }
 }
 
-/// What a card's glass lies on, under the softened shapes.
-pub fn glass_ground(dark: bool) -> Color32 {
-    canvas_fill(dark)
-}
-
-/// How far (in points) the shapes under a glass card are smeared, and in how many faint copies.
-pub const GLASS_BLUR: f32 = 11.0;
-pub const GLASS_COPIES: usize = 36;
-
-/// How strongly one of those copies is drawn. Dark glass lets less through: shapes are mostly
-/// bright, and the words on the card are light too.
-pub fn glass_copy(dark: bool) -> f32 {
-    if dark {
-        0.026
-    } else {
-        0.048
-    }
-}
-
-/// How much of a shape under glass is left once all its copies lie on each other (0 to 1).
-#[cfg(test)]
-fn glass_shows(dark: bool) -> f32 {
-    1.0 - (1.0 - glass_copy(dark)).powi(GLASS_COPIES as i32)
-}
-
-/// A button or a row under the pointer, as a pane of clear glass: a faint see-through tint with
-/// no edge around it.
+/// A button or a row under the pointer: a faint tint with no edge around it.
 pub fn glass_hover(dark: bool) -> Color32 {
     let glass = |c: Color32, a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
     if dark {
@@ -628,20 +607,6 @@ pub fn glass_hover(dark: bool) -> Color32 {
 pub fn over(top: Color32, under: Color32) -> Color32 {
     let [r, g, b, a] = top.to_srgba_unmultiplied();
     mix(under, Color32::from_rgb(r, g, b), a as f32 / 255.0)
-}
-
-/// The shadow under a floating card.
-pub fn card_shadow(dark: bool) -> egui::Shadow {
-    let color = if dark {
-        Color32::from_black_alpha(110)
-    } else if mono() {
-        Color32::from_black_alpha(26)
-    } else if catppuccin() {
-        Color32::from_rgba_unmultiplied(76, 79, 105, 34)
-    } else {
-        Color32::from_rgba_unmultiplied(60, 72, 140, 30)
-    };
-    egui::Shadow { offset: [0, 6], blur: 22, spread: 0, color }
 }
 
 /// Fills `rect` with colours that run from left to right.
@@ -725,23 +690,23 @@ mod tests {
         set_dark(false);
     }
 
-    /// Words on a glass card stay readable, whatever lies under the glass: a shape in a strong
-    /// colour, a dark outline, or white.
+    /// Words on the bars beside the board stay readable, also on a row under the pointer, and
+    /// the names of the menus read on every part of the top bar, quieter than full ink.
     #[test]
-    fn words_read_on_glass() {
+    fn words_read_on_the_bars() {
         let _turn = SWITCHING.lock().unwrap_or_else(|e| e.into_inner());
         for look in Look::ALL {
             set_look(look);
             for dark in [false, true] {
                 set_dark(dark);
-                for under in [rgb(0x7dd3fc), rgb(0x334155), rgb(0xfef9c3), Color32::WHITE, glass_ground(dark)] {
-                    // The glass lies on the softened shapes, which never cover their ground fully.
-                    let soft = mix(glass_ground(dark), under, glass_shows(dark));
-                    let ground = over(glass_fill(dark), soft);
-                    assert!(contrast(ink(dark), ground) > 4.5, "{look:?} {dark} ink on glass over {under:?}");
-                    assert!(contrast(muted(dark), ground) > 3.0, "{look:?} {dark} muted on glass over {under:?}");
-                    let lit = over(glass_hover(dark), ground);
-                    assert!(contrast(ink(dark), lit) > 4.0, "{look:?} {dark} ink on a lit button over {under:?}");
+                let card = card_fill(dark);
+                assert_eq!(card.a(), 255, "{look:?} {dark} the bars are solid");
+                assert!(contrast(ink(dark), card) > 6.5, "{look:?} {dark} ink on a bar");
+                assert!(contrast(muted(dark), card) > 4.0, "{look:?} {dark} muted on a bar");
+                assert!(contrast(ink(dark), over(glass_hover(dark), card)) > 6.0, "{look:?} {dark} ink on a lit row");
+                for ground in bar_fill(dark) {
+                    assert!(contrast(bar_ink(dark), ground) > 4.5, "{look:?} {dark} menu names on the top bar");
+                    assert!(contrast(ink(dark), ground) > contrast(bar_ink(dark), ground), "{look:?} {dark} menu names are quieter than ink");
                 }
             }
         }
@@ -763,7 +728,7 @@ mod tests {
             let (from, to) = backdrop(dark);
             let mut all = vec![accent(), link(), on_accent(dark), chip_fill, chip_words, main_fill, main_words, primary_lift(), family_colour("UML"), panel_fill(dark), canvas_fill(dark), from, to];
             all.extend([bar_muted(dark), hairline(dark), edge(dark), hover_fill(dark), field_fill(dark), ink(dark), body_ink(dark), muted(dark), icon_ink(dark), row_fill(dark), grid_dot(dark)]);
-            all.extend([toast_fill, toast_button, toast_words, map_fill, map_border, map_ink, map_paper, glass_fill(dark), glass_rim(dark), picture_fill(dark), glass_hover(dark), card_shadow(dark).color]);
+            all.extend([toast_fill, toast_button, toast_words, map_fill, map_border, map_ink, map_paper, card_fill(dark), card_rim(dark), bar_ink(dark), picture_fill(dark), glass_hover(dark)]);
             all.extend(bar_fill(dark));
             all.extend(logo(dark));
             for c in all {

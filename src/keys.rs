@@ -32,11 +32,13 @@ pub enum Action {
     ZoomOut,
     ActualSize,
     Fit,
+    /// Save the open diagram as a picture.
+    Export,
 }
 
 /// The groups the shortcuts window shows, each with its commands in order.
 pub const GROUPS: [(&str, &[Action]); 3] = [
-    ("File", &[Action::New, Action::Open, Action::Save, Action::SaveAs, Action::Find, Action::Shortcuts]),
+    ("File", &[Action::New, Action::Open, Action::Save, Action::SaveAs, Action::Export, Action::Find, Action::Shortcuts]),
     ("View", &[Action::TextPane, Action::Sidebar, Action::Properties, Action::Back, Action::ZoomIn, Action::ZoomOut, Action::ActualSize, Action::Fit]),
     ("Editing", &[Action::Undo, Action::Redo, Action::Cut, Action::Copy, Action::Paste, Action::Duplicate, Action::SelectAll]),
 ];
@@ -51,7 +53,7 @@ pub const FIXED: [(&str, &str); 5] = [
 ];
 
 impl Action {
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 22] = [
         Action::New,
         Action::Open,
         Action::Save,
@@ -73,6 +75,7 @@ impl Action {
         Action::ZoomOut,
         Action::ActualSize,
         Action::Fit,
+        Action::Export,
     ];
 
     /// The name saved in the settings file; never changes, unlike the label.
@@ -99,6 +102,7 @@ impl Action {
             Action::ZoomOut => "zoom_out",
             Action::ActualSize => "actual_size",
             Action::Fit => "fit",
+            Action::Export => "export",
         }
     }
 
@@ -125,6 +129,7 @@ impl Action {
             Action::ZoomOut => "Zoom out",
             Action::ActualSize => "Zoom to 100 %",
             Action::Fit => "Fit the diagram",
+            Action::Export => "Export a picture (PNG)",
         }
     }
 
@@ -155,6 +160,7 @@ impl Action {
             Action::ZoomOut => &[(CMD, Key::Minus)],
             Action::ActualSize => &[(CMD, Key::Num0)],
             Action::Fit => &[(CMD, Key::Num1)],
+            Action::Export => &[(CMD, Key::E)],
         }
     }
 

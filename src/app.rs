@@ -24,6 +24,9 @@ mod chrome;
 #[path = "textpane.rs"]
 mod textpane;
 
+#[path = "help.rs"]
+mod help;
+
 pub const GRID: f32 = 10.0;
 pub const UNDO_LIMIT: usize = 30;
 pub const RECENT_LIMIT: usize = 10;
@@ -193,6 +196,8 @@ pub struct App {
     /// The text editor pane (Ctrl T).
     text: textpane::TextPane,
     frames: u64,
+    /// The title last sent to the window, so it is sent again only when it changes.
+    window_title: String,
     screenshot_path: Option<PathBuf>,
     capture: Option<(Capture, u32)>,
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
@@ -207,20 +212,25 @@ pub struct App {
     fades: HashMap<&'static str, (f64, u64)>,
     /// Settings > Appearance: nothing glides, pulses or fades.
     reduce_motion: bool,
-    /// Where the glass cards lie this frame, for the canvas to soften what is under them.
-    glass: Vec<Rect>,
-    /// The properties bar stands at the left of the board instead of the right.
-    pub props_left: bool,
+    /// The side of the board the properties bar stands at.
+    pub props_side: PropsSide,
+    /// How wide the list panel and the properties bar are, and how tall the properties bar is
+    /// at the bottom of the board. Dragging a bar's inner edge changes them.
+    pub left_width: f32,
+    pub props_width: f32,
+    pub props_height: f32,
+    /// How far the pointer was from a bar's edge when it took hold of it.
+    edge_grab: f32,
     /// What the list panel beside the rail lists.
     pub left_tab: LeftTab,
-    /// How far the properties bar has been dragged sideways, while it is.
-    props_drag: Option<f32>,
+    /// How far the properties bar has been dragged from its place, while it is.
+    props_drag: Option<Vec2>,
     /// The side the dragged properties bar would snap to if let go now.
-    props_target_left: bool,
-    /// Where the properties bar's left edge is this frame.
-    props_x: f32,
-    /// The properties bar gliding to its side: where its left edge was let go, and when.
-    props_slide: Option<(f32, f64)>,
+    props_target: PropsSide,
+    /// Where the properties bar's top left corner is this frame.
+    props_at: Pos2,
+    /// The properties bar gliding to its side: where its corner was let go, and when.
+    props_slide: Option<(Pos2, f64)>,
     /// Which groups of the shape list are folded: shapes, connectors, other diagram types.
     fold: [bool; 3],
     /// What is typed in the search over the list of diagrams.
@@ -237,6 +247,8 @@ pub struct App {
     pub start_zoom: Option<f32>,
     /// Where the pointer rests in a picture of the interface (`--hover X,Y`).
     pub hover_at: Option<Pos2>,
+    /// Where the pointer clicks once before a picture of the interface (`--click X,Y`).
+    pub click_at: Option<Pos2>,
     /// The mode and motion the style was last built for.
     style_applied: Option<(bool, bool, theme::Look)>,
     file_window: Option<FileWindow>,
@@ -277,6 +289,11 @@ pub struct App {
     /// Look for a newer release at start.
     check_updates: bool,
     update: Option<crate::update::Updater>,
+    /// The person asked for the update check (Help), so its outcome is told even when there is
+    /// nothing new.
+    update_asked: bool,
+    /// The windows of the Help menu.
+    help_open: Option<help::Topic>,
     /// Start the program again once the window has closed (to run an installed update).
     restart: bool,
 }
@@ -326,6 +343,7 @@ impl App {
             find: None,
             text: textpane::TextPane::new(),
             frames: 0,
+            window_title: String::new(),
             screenshot_path,
             capture: None,
             captured: Arc::new(Mutex::new(None)),
@@ -334,12 +352,15 @@ impl App {
             glide: None,
             fades: HashMap::new(),
             reduce_motion: false,
-            glass: Vec::new(),
-            props_left: false,
+            props_side: PropsSide::default(),
+            left_width: chrome::PANEL,
+            props_width: chrome::PROPS,
+            props_height: chrome::PROPS_HEIGHT,
+            edge_grab: 0.0,
             left_tab: LeftTab::Shapes,
             props_drag: None,
-            props_target_left: false,
-            props_x: 0.0,
+            props_target: PropsSide::default(),
+            props_at: Pos2::ZERO,
             props_slide: None,
             fold: [false; 3],
             diagram_query: String::new(),
@@ -358,6 +379,9 @@ impl App {
             new_detail: String::new(),
             settings_open: false,
             shortcuts_open: false,
+            update_asked: false,
+            help_open: None,
+            click_at: None,
             capturing: None,
             keys: Keymap::default(),
             prefs: Prefs::default(),
@@ -412,7 +436,11 @@ impl App {
             show_props: self.show_props,
             hide_left: self.hide_left,
             hide_right: self.hide_right,
-            props_left: self.props_left,
+            props_side: self.props_side,
+            props_left: false,
+            left_width: self.left_width,
+            props_width: self.props_width,
+            props_height: self.props_height,
             scroll_zooms: self.scroll_zooms,
             new_connectors: self.new_connectors,
             reopen_last: self.reopen_last,
@@ -432,7 +460,9 @@ impl App {
     fn set_prefs(&mut self, p: Prefs) {
         (self.dark, self.system_theme, self.ui_scale, self.show_grid, self.snap, self.grid) = (p.dark, p.system_theme, p.ui_scale, p.show_grid, p.snap, p.grid);
         (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
-        (self.hide_left, self.hide_right, self.props_left, self.check_updates) = (p.hide_left, p.hide_right, p.props_left, p.check_updates);
+        (self.hide_left, self.hide_right, self.props_side, self.check_updates) = (p.hide_left, p.hide_right, p.side(), p.check_updates);
+        // Sizes from an edited file are brought back within what the bars allow.
+        (self.left_width, self.props_width, self.props_height) = chrome::bar_sizes(p.left_width, p.props_width, p.props_height);
         (self.align_guides, self.show_minimap, self.reduce_motion) = (p.align_guides, p.minimap, p.reduce_motion);
         (self.text.open, self.text.lang) = (p.text_pane, p.text_lang);
         self.text.set_width(p.text_pane_width);
@@ -1494,6 +1524,13 @@ impl eframe::App for App {
         if let Some(at) = self.hover_at {
             raw.events.push(egui::Event::PointerMoved(at));
         }
+        // One click, once the window has settled and well before the picture is taken.
+        if let Some(pos) = self.click_at {
+            if self.frames == 60 || self.frames == 61 {
+                raw.events.push(egui::Event::PointerMoved(pos));
+                raw.events.push(egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed: self.frames == 60, modifiers: egui::Modifiers::NONE });
+            }
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1537,8 +1574,12 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
+        // The window's title goes to the system only when it changes, not every frame.
         let title = format!("{}{} — VisualCraft", if self.dirty() { "● " } else { "" }, self.project.name);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        if self.window_title != title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
 
         // A message is shown as a toast from the moment it changes.
         if self.status != self.toast {
@@ -1566,6 +1607,7 @@ impl App {
         self.find_window(&ctx);
         self.settings_window(&ctx);
         self.shortcuts_window(&ctx);
+        self.help_window(&ctx);
         self.rename_window(&ctx);
         self.pdf_window(&ctx);
         self.confirm_window(&ctx);
@@ -1641,6 +1683,7 @@ impl App {
             match action {
                 Action::Save => self.save(false, Pending::None),
                 Action::SaveAs => self.save(true, Pending::None),
+                Action::Export => self.export_png(),
                 Action::Open => self.request(Pending::Open(None)),
                 Action::New => self.open_new_diagram(),
                 Action::Find => self.open_find(""),
@@ -1746,8 +1789,10 @@ impl App {
                 w.bg_fill = wash(base + more);
                 w.bg_stroke = Stroke::new(1.0, wash(base + 60));
             }
-            // Under the pointer a bar button is a plain pane of glass, with no edge.
+            // Under the pointer a bar button is a plain tint, with no edge.
             v.widgets.hovered.bg_stroke = Stroke::NONE;
+            // The names of the menus are a quiet grey, full ink under the pointer and while open.
+            v.widgets.inactive.fg_stroke.color = theme::bar_ink(dark);
             ui.spacing_mut().item_spacing.x = 2.0;
             let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
             paint_logo(ui.painter(), logo, dark);
@@ -1791,18 +1836,20 @@ impl App {
                 }
             });
             menu("Arrange").ui(ui, |ui| self.arrange_menu(ui));
+            menu("Help").ui(ui, |ui| self.help_menu(ui));
 
             // The buttons on the right always fit; "Unsaved changes" only gets the room that is
             // left. (Measured from the cursor: a row's available width can be the whole row.)
-            const ACTIONS: f32 = 300.0;
+            const ACTIONS: f32 = 150.0;
             const UNSAVED: f32 = 124.0;
             let unsaved = self.dirty() && ui.max_rect().right() - ui.cursor().left() - ACTIONS > UNSAVED;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.save_group(ui, unsaved));
         });
     }
 
-    /// The right end of the bar, laid out right to left: the two layout icons, Save, Export, the
-    /// unsaved note, then redo and undo. (Find, shortcuts and settings are on the rail.)
+    /// The right end of the bar, laid out right to left: the two layout icons, the unsaved note,
+    /// then redo and undo. (Save and Export are in the File menu; find, shortcuts and settings
+    /// are on the rail.)
     fn save_group(&mut self, ui: &mut egui::Ui, unsaved: bool) {
         ui.spacing_mut().item_spacing.x = 6.0;
         let dark = self.dark;
@@ -1811,13 +1858,9 @@ impl App {
         let (bar, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
         ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, theme::edge(dark)));
         ui.add_space(4.0);
-        if primary(ui, "Save", true).on_hover_text(self.keys.text(Action::Save)).clicked() {
-            self.save(false, Pending::None);
-        }
-        ui.menu_button(RichText::new("Export").size(14.0).color(ink(dark)), |ui| self.export_menu(ui));
         if unsaved {
-            ui.add_space(8.0);
-            ui.label(RichText::new("Unsaved changes").size(13.0).color(theme::bar_muted(dark)));
+            ui.add_space(4.0);
+            ui.label(RichText::new("Unsaved changes").size(13.0).color(theme::bar_muted(dark))).on_hover_text(format!("File > Save ({})", self.keys.text(Action::Save)));
             ui.add_space(8.0);
         }
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -1831,7 +1874,7 @@ impl App {
 
     /// Every way out of VisualCraft in one place: pictures and other diagram formats.
     fn export_menu(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Picture (PNG)…").clicked() {
+        if ui.add(egui::Button::new("Picture (PNG)…").shortcut_text(self.keys.text(Action::Export))).clicked() {
             self.export_png();
             ui.close();
         }
@@ -2034,7 +2077,16 @@ impl App {
             ui.add(egui::Button::new(RichText::new(label).size(12.5).color(color).strong()).frame_when_inactive(false)).on_hover_text(tip).clicked()
         };
         match state {
-            State::Checking | State::UpToDate => {}
+            // Nothing is said about a check at start that found nothing; one asked for is answered.
+            State::Checking | State::UpToDate if !self.update_asked => {}
+            State::Checking => {
+                ui.add_space(12.0);
+                ui.label(RichText::new("Checking for updates…").size(12.5).color(muted(self.dark)));
+            }
+            State::UpToDate => {
+                ui.add_space(12.0);
+                ui.label(RichText::new(format!("VisualCraft {} is the newest version", env!("CARGO_PKG_VERSION"))).size(12.5).color(muted(self.dark)));
+            }
             State::Available(r) if r.installable() => {
                 if link(ui, format!("Update to {}", r.version), accent(), "Download and install the new version") {
                     updater.install();
@@ -2156,24 +2208,12 @@ impl App {
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            let Some(d) = self.diagram() else {
+            if self.diagram().is_none() {
                 ui.label(RichText::new("No diagram open").weak());
                 return;
-            };
-            let sel = self.sel.clone();
-            let node_sel: Vec<u64> = sel.iter().copied().filter(|id| d.node(*id).is_some()).collect();
-            let edge_sel: Vec<u64> = sel.iter().copied().filter(|id| d.edges.iter().any(|e| e.id == *id)).collect();
-            // What is selected comes first; the diagram's own settings are always underneath.
-            let mut selection = true;
-            if sel.len() == 1 && node_sel.len() == 1 {
-                self.node_properties(ui, node_sel[0]);
-            } else if sel.len() == 1 && edge_sel.len() == 1 {
-                self.edge_properties(ui, edge_sel[0]);
-            } else if sel.len() > 1 {
-                self.multi_properties(ui, sel.len());
-            } else {
-                selection = false;
             }
+            // What is selected comes first; the diagram's own settings are always underneath.
+            let selection = self.selection_properties(ui);
             if selection {
                 ui.add_space(14.0);
                 ui.separator();
@@ -2182,6 +2222,28 @@ impl App {
             self.diagram_properties(ui, !selection);
             ui.add_space(12.0);
         });
+    }
+
+    /// Whether the selection has properties of its own: one shape, one connector, or several.
+    fn has_selection_properties(&self) -> bool {
+        let Some(d) = self.diagram() else { return false };
+        match self.sel[..] {
+            [] => false,
+            [id] => d.node(id).is_some() || d.edges.iter().any(|e| e.id == id),
+            _ => true,
+        }
+    }
+
+    /// The properties of what is selected; false when nothing with properties is.
+    fn selection_properties(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(d) = self.diagram() else { return false };
+        match self.sel[..] {
+            [id] if d.node(id).is_some() => self.node_properties(ui, id),
+            [id] if d.edges.iter().any(|e| e.id == id) => self.edge_properties(ui, id),
+            [_, _, ..] => self.multi_properties(ui, self.sel.len()),
+            _ => return false,
+        }
+        true
     }
 
     fn multi_properties(&mut self, ui: &mut egui::Ui, count: usize) {
@@ -2225,19 +2287,30 @@ impl App {
     /// The DIAGRAM section: its connector style and the grid. With nothing selected (`full`) it
     /// also holds the diagram's and the project's names.
     fn diagram_properties(&mut self, ui: &mut egui::Ui, full: bool) {
-        let idx = self.current;
         section(ui, "Diagram");
         ui.add_space(4.0);
         if full {
-            field_label(ui, "Name");
-            let mut name = self.project.diagrams[idx].name.clone();
-            let r = ui.add(field(&mut name));
-            self.text_changed(r, |app| app.project.diagrams[idx].name = name);
-            field_label(ui, "Project");
-            let mut pname = self.project.name.clone();
-            let r = ui.add(field(&mut pname));
-            self.text_changed(r, |app| app.project.name = pname);
+            self.name_fields(ui);
         }
+        self.diagram_settings(ui);
+    }
+
+    /// What the open diagram and its project are called.
+    fn name_fields(&mut self, ui: &mut egui::Ui) {
+        let idx = self.current;
+        field_label(ui, "Name");
+        let mut name = self.project.diagrams[idx].name.clone();
+        let r = ui.add(field(&mut name));
+        self.text_changed(r, |app| app.project.diagrams[idx].name = name);
+        field_label(ui, "Project");
+        let mut pname = self.project.name.clone();
+        let r = ui.add(field(&mut pname));
+        self.text_changed(r, |app| app.project.name = pname);
+    }
+
+    /// How the open diagram draws its connectors, its grid, and where it is linked from.
+    fn diagram_settings(&mut self, ui: &mut egui::Ui) {
+        let idx = self.current;
         field_label(ui, "Connectors");
         let mut style = self.project.diagrams[idx].connectors;
         egui::ComboBox::from_id_salt(("connectors", idx)).selected_text(style.label()).width(ui.available_width()).icon(chevron).show_ui(ui, |ui| {
@@ -2815,11 +2888,6 @@ impl App {
         self.paint_grid(&under, board.union(rect));
         let items = render::diagram_items(self.diagram().unwrap(), &self.cat, &pal);
         render::paint(&under, &items, &self.view());
-        // Under a glass card the diagram is only a soft outline of itself.
-        for card in &self.glass {
-            under.rect_filled(*card, CornerRadius::same(CARD_ROUND), theme::glass_ground(self.dark));
-            render::paint_soft(&under, &items, &self.view(), card.intersect(under.clip_rect()), theme::GLASS_BLUR, theme::GLASS_COPIES, theme::glass_copy(self.dark));
-        }
 
         let on_badge = !self.hide_selection && self.link_badges(ui, &painter);
         let on_minimap = self.minimap_input(ui);
@@ -2971,7 +3039,8 @@ impl App {
         while x < rect.right() {
             let mut y = y0;
             while y < rect.bottom() {
-                painter.circle_filled(pos2(x, y), 1.0, col);
+                // A tiny square reads as a dot and costs far less to draw than a circle.
+                painter.rect_filled(Rect::from_center_size(pos2(x, y), vec2(2.0, 2.0)), 0.0, col);
                 y += step;
             }
             x += step;
@@ -3857,6 +3926,16 @@ fn square_handle(painter: &egui::Painter, at: Pos2, dark: bool) {
     painter.rect(r, CornerRadius::ZERO, canvas_fill(dark), Stroke::new(1.5, accent()), StrokeKind::Middle);
 }
 
+/// The side of the board the properties bar stands at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PropsSide {
+    Left,
+    #[default]
+    Right,
+    Bottom,
+}
+
 /// What the list panel beside the rail lists.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LeftTab {
@@ -4003,11 +4082,10 @@ fn draw_icon(p: &egui::Painter, c: Pos2, icon: Icon, colour: Color32) {
     }
 }
 
-/// How round the floating cards are.
-const CARD_ROUND: u8 = 14;
+/// How round the bars beside the board are.
+const CARD_ROUND: u8 = 10;
 
-/// A pane of glass over `rect`, for a button or a row under the pointer: a see-through fill, a
-/// thin rim and a bright line along the top. `lit` (0 to 1) fades it in.
+/// A faint tint over `rect`, for a button or a row under the pointer. `lit` (0 to 1) fades it in.
 fn paint_glass(p: &egui::Painter, rect: Rect, round: u8, lit: f32, dark: bool) {
     if lit > 0.0 {
         p.rect_filled(rect, CornerRadius::same(round), theme::glass_hover(dark).gamma_multiply(lit));
@@ -4427,8 +4505,17 @@ struct Prefs {
     show_props: bool,
     hide_left: bool,
     hide_right: bool,
-    /// The properties bar stands at the left of the board.
+    /// The side of the board the properties bar stands at.
+    props_side: PropsSide,
+    /// Read only: files from before the bar could stand at the bottom said just whether it stood
+    /// at the left.
+    #[serde(skip_serializing)]
     props_left: bool,
+    /// How wide the list panel and the properties bar are, and how tall the properties bar is
+    /// at the bottom.
+    left_width: f32,
+    props_width: f32,
+    props_height: f32,
     scroll_zooms: bool,
     /// Connector style a new diagram starts with.
     new_connectors: model::ConnectorStyle,
@@ -4460,6 +4547,15 @@ struct Prefs {
 const LAYOUT_VERSION: u32 = 1;
 
 impl Prefs {
+    /// Where the properties bar stands; an older file's "at the left" still counts.
+    fn side(&self) -> PropsSide {
+        if self.props_left && self.props_side == PropsSide::default() {
+            PropsSide::Left
+        } else {
+            self.props_side
+        }
+    }
+
     /// Settings saved with an older arrangement show the properties bar again, as the original
     /// shows its Property pane again when its saved layout is older than the current one
     /// (lib01 `v.axy.az.a(v.drn.x, DockingManager, String, int, v.ddc.ap)`: below layout
@@ -4486,7 +4582,11 @@ impl Default for Prefs {
             show_props: false,
             hide_left: false,
             hide_right: false,
+            props_side: PropsSide::default(),
             props_left: false,
+            left_width: chrome::PANEL,
+            props_width: chrome::PROPS,
+            props_height: chrome::PROPS_HEIGHT,
             scroll_zooms: false,
             new_connectors: model::ConnectorStyle::default(),
             reopen_last: false,
@@ -5120,18 +5220,51 @@ mod tests {
     #[test]
     fn layout_is_remembered() {
         let mut app = App::new(None, None);
-        (app.props_left, app.hide_left, app.hide_right) = (true, true, true);
+        (app.props_side, app.hide_left, app.hide_right) = (PropsSide::Left, true, true);
         let saved = serde_json::to_string(&app.current_prefs()).unwrap();
         let mut again = App::new(None, None);
-        assert!(!again.props_left && !again.hide_left && !again.hide_right);
+        assert!(again.props_side == PropsSide::Right && !again.hide_left && !again.hide_right);
         again.set_prefs(serde_json::from_str(&saved).unwrap());
-        assert!(again.props_left && again.hide_left && again.hide_right);
+        assert!(again.props_side == PropsSide::Left && again.hide_left && again.hide_right);
 
         let old: Prefs = serde_json::from_str(r#"{"dark":true}"#).unwrap();
-        assert!(old.dark && !old.props_left && !old.hide_left && !old.hide_right);
+        assert!(old.dark && old.side() == PropsSide::Right && !old.hide_left && !old.hide_right);
         assert!(old.look == theme::Look::Mono);
         let soft: Prefs = serde_json::from_str(r#"{"look":"Soft"}"#).unwrap();
         assert!(soft.look == theme::Look::Soft);
+    }
+
+    /// The bars' sizes and the properties' place at the bottom go through the settings file and
+    /// back; a file from before they existed gets the usual sizes, and its "properties at the
+    /// left" still puts them there; sizes out of range are brought back within it.
+    #[test]
+    fn bar_sizes_and_side_are_remembered() {
+        let mut app = App::new(None, None);
+        (app.props_side, app.left_width, app.props_width, app.props_height) = (PropsSide::Bottom, 300.0, 360.0, 180.0);
+        let saved = serde_json::to_string(&app.current_prefs()).unwrap();
+        assert!(saved.contains(r#""props_side":"bottom""#) && !saved.contains("props_left"), "{saved}");
+        let mut again = App::new(None, None);
+        again.set_prefs(serde_json::from_str(&saved).unwrap());
+        assert_eq!((again.props_side, again.left_width, again.props_width, again.props_height), (PropsSide::Bottom, 300.0, 360.0, 180.0));
+
+        let old: Prefs = serde_json::from_str(r#"{"props_left": true, "hide_left": false}"#).unwrap();
+        assert_eq!(old.side(), PropsSide::Left);
+        assert_eq!((old.left_width, old.props_width, old.props_height), (chrome::PANEL, chrome::PROPS, chrome::PROPS_HEIGHT));
+        again.set_prefs(old.upgrade_layout());
+        assert_eq!(again.props_side, PropsSide::Left);
+        assert_eq!(again.left_width, chrome::PANEL);
+        // A current file's own choice wins over a left-over of the old key.
+        let both: Prefs = serde_json::from_str(r#"{"props_left": true, "props_side": "bottom"}"#).unwrap();
+        assert_eq!(both.side(), PropsSide::Bottom);
+        let right: Prefs = serde_json::from_str(r#"{"props_left": false}"#).unwrap();
+        assert_eq!(right.side(), PropsSide::Right);
+
+        let wild: Prefs = serde_json::from_str(r#"{"left_width": 5000.0, "props_width": -3.0, "props_height": 1e9}"#).unwrap();
+        again.set_prefs(wild);
+        let (w, p, h) = chrome::bar_sizes(5000.0, -3.0, 1e9);
+        assert_eq!((again.left_width, again.props_width, again.props_height), (w, p, h));
+        assert!(w < 5000.0 && p > 0.0 && h < 1e9);
+        assert_eq!(chrome::bar_sizes(f32::NAN, 250.0, 200.0), (chrome::PANEL, 250.0, 200.0));
     }
 
     /// A new selection opens the properties even when they were hidden; hiding them again

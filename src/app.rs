@@ -18,6 +18,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[path = "chrome.rs"]
+mod chrome;
+
 #[path = "textpane.rs"]
 mod textpane;
 
@@ -159,8 +162,8 @@ pub struct App {
     pub look: theme::Look,
     show_props: bool,
     /// The diagrams sidebar on the left and the properties panel on the right can be hidden.
-    hide_left: bool,
-    hide_right: bool,
+    pub hide_left: bool,
+    pub hide_right: bool,
     show_grid: bool,
     snap: bool,
     status: String,
@@ -206,6 +209,24 @@ pub struct App {
     reduce_motion: bool,
     /// Where the glass cards lie this frame, for the canvas to soften what is under them.
     glass: Vec<Rect>,
+    /// The properties bar stands at the left of the board instead of the right.
+    pub props_left: bool,
+    /// What the list panel beside the rail lists.
+    pub left_tab: LeftTab,
+    /// How far the properties bar has been dragged sideways, while it is.
+    props_drag: Option<f32>,
+    /// The side the dragged properties bar would snap to if let go now.
+    props_target_left: bool,
+    /// Where the properties bar's left edge is this frame.
+    props_x: f32,
+    /// The properties bar gliding to its side: where its left edge was let go, and when.
+    props_slide: Option<(f32, f64)>,
+    /// Which groups of the shape list are folded: shapes, connectors, other diagram types.
+    fold: [bool; 3],
+    /// What is typed in the search over the list of diagrams.
+    diagram_query: String,
+    /// The selection as of last frame: a new one opens the properties.
+    last_sel: Vec<u64>,
     /// Shapes being moved or resized catch on the edges, centres and gaps of those around them.
     align_guides: bool,
     /// What lines up right now, drawn while dragging.
@@ -281,7 +302,7 @@ impl App {
             new_diagram: None,
             rename_diagram: None,
             dark: false,
-            look: theme::Look::Soft,
+            look: theme::Look::default(),
             show_props: false,
             hide_left: false,
             hide_right: false,
@@ -314,6 +335,15 @@ impl App {
             fades: HashMap::new(),
             reduce_motion: false,
             glass: Vec::new(),
+            props_left: false,
+            left_tab: LeftTab::Shapes,
+            props_drag: None,
+            props_target_left: false,
+            props_x: 0.0,
+            props_slide: None,
+            fold: [false; 3],
+            diagram_query: String::new(),
+            last_sel: vec![],
             align_guides: true,
             guides: Default::default(),
             show_minimap: true,
@@ -382,6 +412,7 @@ impl App {
             show_props: self.show_props,
             hide_left: self.hide_left,
             hide_right: self.hide_right,
+            props_left: self.props_left,
             scroll_zooms: self.scroll_zooms,
             new_connectors: self.new_connectors,
             reopen_last: self.reopen_last,
@@ -400,7 +431,7 @@ impl App {
     fn set_prefs(&mut self, p: Prefs) {
         (self.dark, self.system_theme, self.ui_scale, self.show_grid, self.snap, self.grid) = (p.dark, p.system_theme, p.ui_scale, p.show_grid, p.snap, p.grid);
         (self.show_props, self.scroll_zooms, self.new_connectors, self.reopen_last, self.autosave_minutes) = (p.show_props, p.scroll_zooms, p.new_connectors, p.reopen_last, p.autosave_minutes);
-        (self.hide_left, self.hide_right, self.check_updates) = (p.hide_left, p.hide_right, p.check_updates);
+        (self.hide_left, self.hide_right, self.props_left, self.check_updates) = (p.hide_left, p.hide_right, p.props_left, p.check_updates);
         (self.align_guides, self.show_minimap, self.reduce_motion) = (p.align_guides, p.minimap, p.reduce_motion);
         (self.text.open, self.text.lang) = (p.text_pane, p.text_lang);
         self.text.set_width(p.text_pane_width);
@@ -503,8 +534,7 @@ impl App {
                     self.set_prefs(Prefs::default());
                     self.keys = keys;
                 }
-                let tip = format!("Keyboard shortcuts ({})", self.keys.text(Action::Shortcuts));
-                if icon_button(ui, Icon::Keyboard, true, &tip, None).clicked() {
+                if ui.button("Keyboard shortcuts…").on_hover_text(self.keys.text(Action::Shortcuts)).clicked() {
                     self.shortcuts_open = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1520,7 +1550,6 @@ impl App {
         // properties are rounded cards that float on a backdrop, which also lies under the canvas.
         let dark = self.dark;
         let bare = |left: i8, right: i8| egui::Frame::new().inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
-        let card = |left: i8, right: i8, top: i8, outer: egui::Margin| egui::Frame::new().fill(theme::glass_fill(dark)).stroke(Stroke::new(1.0, theme::glass_rim(dark))).corner_radius(CARD_ROUND).shadow(theme::card_shadow(dark)).outer_margin(outer).inner_margin(egui::Margin { left, right, top, bottom: 6 });
         let (from, to) = theme::backdrop(dark);
         theme::paint_diagonal(ui.painter(), ctx.content_rect(), from, to);
         egui::Panel::top("menu").show_separator_line(false).frame(bare(14, 10)).exact_size(44.0).show(ui, |ui| {
@@ -1529,55 +1558,8 @@ impl App {
             self.top_bar(ui)
         });
         egui::Panel::bottom("status").show_separator_line(false).frame(bare(12, 10)).exact_size(28.0).show(ui, |ui| self.status_bar(ui));
-        // The board (grid and diagram) runs under the cards: the side panels only hold their
-        // place and size here, and the cards are drawn above the board once it is painted.
-        let mut board = ui.available_rect_before_wrap();
-        let slot = |ui: &mut egui::Ui, panel: egui::Panel| panel.show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| ui.allocate_space(ui.available_size())).response.rect;
-        let left_outer = egui::Margin { left: 10, right: 4, top: 10, bottom: 2 };
-        let left = (!self.hide_left).then(|| slot(ui, egui::Panel::left("left").default_size(if wide { 240.0 } else { 204.0 }).min_size(190.0)));
-        let before_text = ui.available_rect_before_wrap().left();
-        self.text_panel(ui);
-        // The text pane is not a card: the board starts beside it when it is open.
-        let after_text = ui.available_rect_before_wrap().left();
-        if after_text > before_text + 0.5 {
-            board.min.x = after_text;
-        }
-        // On narrow screens the properties panel only opens for a selection, leaving room to draw.
-        let right_outer = egui::Margin { left: 4, right: 10, top: 10, bottom: 2 };
-        let right = (!self.hide_right && (wide || self.show_props || !self.sel.is_empty()))
-            .then(|| slot(ui, egui::Panel::right("right").default_size(if wide { 264.0 } else { 240.0 }).min_size(220.0)));
-        // The cards are glass: the canvas softens what it paints under each of them.
-        let within = |slot: Rect, outer: egui::Margin| Rect::from_min_max(slot.min + vec2(outer.left as f32, outer.top as f32), slot.max - vec2(outer.right as f32, outer.bottom as f32));
-        self.glass = left.map(|s| within(s, left_outer)).into_iter().chain(right.map(|s| within(s, right_outer))).collect();
-        egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.canvas(ui, board));
-        let float = |ctx: &egui::Context, id: &str, slot: Rect, outer: egui::Margin, frame: egui::Frame, body: &mut dyn FnMut(&mut egui::Ui)| {
-            let rect = within(slot, outer);
-            egui::Area::new(egui::Id::unique(id)).order(egui::Order::Background).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
-                ui.set_min_size(rect.size());
-                ui.set_max_size(rect.size());
-                let sheen = ui.painter().add(egui::Shape::Noop);
-                let shown = frame.show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    body(ui)
-                });
-                // Light falls on the top of the glass and fades out a little way down.
-                let top = Rect::from_min_size(shown.response.rect.min, vec2(shown.response.rect.width(), 120.0)).shrink2(vec2(CARD_ROUND as f32, 1.0));
-                let (lit, clear) = (Color32::from_white_alpha(theme::glass_sheen(dark)), Color32::TRANSPARENT);
-                let mut mesh = egui::Mesh::default();
-                for (at, colour) in [(top.left_top(), lit), (top.right_top(), lit), (top.left_bottom(), clear), (top.right_bottom(), clear)] {
-                    mesh.colored_vertex(at, colour);
-                }
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(1, 2, 3);
-                ui.painter().set(sheen, egui::Shape::mesh(mesh));
-            });
-        };
-        if let Some(slot) = left {
-            float(&ctx, "left-card", slot, left_outer, card(8, 8, 12, egui::Margin::ZERO), &mut |ui| self.left_panel(ui));
-        }
-        if let Some(slot) = right {
-            float(&ctx, "right-card", slot, right_outer, card(16, 16, 14, egui::Margin::ZERO), &mut |ui| self.right_panel(ui));
-        }
+        self.board_and_bars(ui, &ctx, wide);
+        self.open_props_for_selection();
 
         self.new_diagram_window(&ctx);
         self.find_window(&ctx);
@@ -1753,7 +1735,6 @@ impl App {
             MenuButton::from_button(egui::Button::new(RichText::new(label).size(14.0)).frame_when_inactive(false))
         }
         let dark = self.dark;
-        let (ink, muted) = (ink(dark), theme::bar_muted(dark));
         ui.horizontal_centered(|ui| {
             // Buttons on the bar: a wash of white, not the panel's fill.
             let base = theme::bar_wash(dark);
@@ -1768,10 +1749,8 @@ impl App {
             v.widgets.hovered.bg_stroke = Stroke::NONE;
             ui.spacing_mut().item_spacing.x = 2.0;
             let (logo, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-            paint_logo(ui.painter(), logo, ink);
-            ui.add_space(4.0);
-            bold_label(ui, "VisualCraft", 15.0, ink);
-            ui.add_space(12.0);
+            paint_logo(ui.painter(), logo, dark);
+            ui.add_space(8.0);
             menu("File").ui(ui, |ui| self.file_menu(ui));
             menu("Edit").ui(ui, |ui| self.edit_menu(ui));
             menu("View").ui(ui, |ui| {
@@ -1812,51 +1791,25 @@ impl App {
             });
             menu("Arrange").ui(ui, |ui| self.arrange_menu(ui));
 
-            // The buttons on the right always fit; "Unsaved changes" and then the breadcrumb only
-            // get the room that is left. (Measured from the cursor: a row's available width can
-            // be the whole row.)
-            const ACTIONS: f32 = 286.0;
+            // The buttons on the right always fit; "Unsaved changes" only gets the room that is
+            // left. (Measured from the cursor: a row's available width can be the whole row.)
+            const ACTIONS: f32 = 300.0;
             const UNSAVED: f32 = 124.0;
-            let room = ui.max_rect().right() - ui.cursor().left() - ACTIONS;
-            let unsaved = self.dirty() && room > UNSAVED;
-            let crumb = (room - if unsaved { UNSAVED } else { 0.0 } - 40.0).min(460.0);
-            if crumb > 90.0 {
-                ui.add_space(10.0);
-                let (bar, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
-                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, hairline(dark)));
-                ui.add_space(12.0);
-                let here = self.diagram().map(|d| d.name.clone()).unwrap_or_default();
-                let project = self.project.name.clone();
-                ui.allocate_ui_with_layout(vec2(crumb, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_max_width(crumb);
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    // With little room the diagram's name alone says where you are.
-                    if crumb > 280.0 || here.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(project).color(muted).size(14.0)).truncate());
-                    }
-                    if !here.is_empty() {
-                        if crumb > 280.0 {
-                            ui.label(RichText::new("/").color(muted).size(14.0));
-                        }
-                        ui.add(egui::Label::new(RichText::new(here).color(ink).size(14.0)).truncate());
-                    }
-                });
-            }
+            let unsaved = self.dirty() && ui.max_rect().right() - ui.cursor().left() - ACTIONS > UNSAVED;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.save_group(ui, unsaved));
         });
     }
 
-    /// The right end of the bar, laid out right to left: settings, Save, Export, the unsaved
-    /// note, then redo and undo.
+    /// The right end of the bar, laid out right to left: the two layout icons, Save, Export, the
+    /// unsaved note, then redo and undo. (Find, shortcuts and settings are on the rail.)
     fn save_group(&mut self, ui: &mut egui::Ui, unsaved: bool) {
         ui.spacing_mut().item_spacing.x = 6.0;
         let dark = self.dark;
-        if icon_button(ui, Icon::Sliders, true, "Settings: theme (light or dark), grid, touchpad", None).clicked() {
-            self.settings_open = !self.settings_open;
-        }
-        if icon_button(ui, Icon::Search, true, &format!("Find a shape, a detail or a diagram ({})", self.keys.text(Action::Find)), None).clicked() {
-            self.open_find("");
-        }
+        self.layout_toggles(ui);
+        ui.add_space(4.0);
+        let (bar, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
+        ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, theme::edge(dark)));
+        ui.add_space(4.0);
         if primary(ui, "Save", true).on_hover_text(self.keys.text(Action::Save)).clicked() {
             self.save(false, Pending::None);
         }
@@ -2032,7 +1985,7 @@ impl App {
         }
     }
 
-    /// What is open on the left, the zoom on the right.
+    /// What is open on the left, Fit on the right. (The zoom is a pill on the board.)
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let grey = muted(self.dark);
         ui.horizontal_centered(|ui| {
@@ -2042,16 +1995,6 @@ impl App {
                 let text = |ui: &mut egui::Ui, label: String, tip: &str| ui.add(egui::Button::new(RichText::new(label).size(12.5).color(grey)).frame_when_inactive(false)).on_hover_text(tip).clicked();
                 if text(ui, "Fit".into(), &format!("Fit diagram ({})", self.keys.text(Action::Fit))) {
                     self.fit_glide();
-                }
-                if text(ui, "+".into(), &format!("Zoom in ({})", self.keys.text(Action::ZoomIn))) {
-                    self.zoom_step(true);
-                }
-                let (pan, zoom) = self.view_state();
-                if text(ui, format!("{}%", (zoom * 100.0) as i32), &format!("Actual size ({})", self.keys.text(Action::ActualSize))) {
-                    self.set_view_state(pan, 1.0);
-                }
-                if text(ui, "−".into(), &format!("Zoom out ({})", self.keys.text(Action::ZoomOut))) {
-                    self.zoom_step(false);
                 }
                 self.update_notice(ui);
                 ui.add_space(12.0);
@@ -2122,24 +2065,18 @@ impl App {
         }
     }
 
-    fn left_panel(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            section(ui, "Diagrams");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, Icon::Plus, true, &format!("New diagram ({})", self.keys.text(Action::New)), Some(accent())).clicked() {
-                    self.open_new_diagram();
-                }
-            });
-        });
-        ui.add_space(4.0);
+    /// The list of diagrams: click to open, right-click to rename, duplicate or delete.
+    fn diagram_rows(&mut self, ui: &mut egui::Ui, max_h: f32) {
         let mut select = None;
         let mut action: Option<(&str, usize)> = None;
-        egui::ScrollArea::vertical().id_salt("diagrams").max_height(ui.available_height() * 0.3).show(ui, |ui| {
+        let filter = self.diagram_query.to_lowercase();
+        egui::ScrollArea::vertical().id_salt("diagrams").max_height(max_h).show(ui, |ui| {
             for (i, d) in self.project.diagrams.iter().enumerate() {
+                if !filter.is_empty() && !d.name.to_lowercase().contains(&filter) {
+                    continue;
+                }
                 let family = family_colour(self.cat.diagram(&d.kind).map_or("", |k| k.family.as_str()));
-                let r = list_row(ui, i == self.current, &d.kind, &d.name, family).on_hover_text(&d.kind);
+                let r = chrome::diagram_row(ui, i == self.current, &d.kind, &d.name, family).on_hover_text(&d.kind);
                 if r.clicked() {
                     select = Some(i);
                 }
@@ -2197,62 +2134,11 @@ impl App {
             }
             _ => {}
         }
+    }
 
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            section(ui, "Shapes");
-        });
-        ui.add_space(6.0);
-        search_field(ui, &mut self.palette_query, "Search shapes");
-        ui.add_space(8.0);
-        let Some(kind) = self.diagram().map(|d| d.kind.clone()) else {
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.label(RichText::new("Create a diagram to start drawing").weak());
-            });
-            return;
-        };
-        let q = self.palette_query.to_lowercase();
-        let matches = |cat: &Catalog, e: &String| q.is_empty() || cat.spec(e).label.to_lowercase().contains(&q) || e.to_lowercase().contains(&q);
-        let own: Vec<String> = self.cat.diagram(&kind).map(|d| d.elements.clone()).unwrap_or_default();
-        let mine: Vec<String> = own.iter().filter(|e| matches(&self.cat, e)).cloned().collect();
-        // A search also finds shapes from every other diagram type, listed after this one's.
-        let mut others: Vec<String> = vec![];
-        if !q.is_empty() {
-            others = self.cat.diagrams.iter().flat_map(|d| d.elements.iter()).filter(|e| !own.contains(e) && matches(&self.cat, e)).cloned().collect();
-            others.sort();
-            others.dedup();
-        }
-        let mut pick = None;
-        egui::ScrollArea::vertical().id_salt("palette").show(ui, |ui| {
-            let (nodes, edges): (Vec<String>, Vec<String>) = mine.iter().cloned().partition(|e| !self.cat.spec(e).is_edge());
-            for (title, group) in [("", nodes), ("Connectors", edges), ("Other diagram types", others.clone())] {
-                if group.is_empty() {
-                    continue;
-                }
-                if !title.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(8.0);
-                        section(ui, title);
-                    });
-                    ui.add_space(4.0);
-                }
-                if let Some(e) = self.palette_tiles(ui, &group) {
-                    pick = Some(e);
-                }
-                ui.add_space(8.0);
-            }
-            if mine.is_empty() && others.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("No shapes match").weak());
-                });
-            }
-        });
-        if let Some(e) = pick {
+    /// A shape picked in the list becomes the tool.
+    fn pick_shape(&mut self, e: String) {
+        {
             let spec = self.cat.spec(&e);
             self.tool = if spec.is_edge() {
                 if let Some(d) = self.diagram() {
@@ -2265,46 +2151,6 @@ impl App {
         }
     }
 
-    /// Shapes three to a row: a small outline picture with its name underneath. Returns a click.
-    fn palette_tiles(&self, ui: &mut egui::Ui, elems: &[String]) -> Option<String> {
-        const PER_ROW: usize = 3;
-        const TILE_H: f32 = 56.0;
-        let dark = self.dark;
-        let tile_w = (ui.available_width() / PER_ROW as f32).floor();
-        let mut pick = None;
-        for row in elems.chunks(PER_ROW) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for e in row {
-                    let spec = self.cat.spec(e);
-                    let active = matches!(&self.tool, Tool::Place(x) | Tool::Connect(x) if x == e);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, TILE_H), Sense::click());
-                    let v = ui.visuals();
-                    // Each shape on its own soft card, which turns to glass under the pointer.
-                    let bg = if active { row_fill(dark) } else { theme::tile_fill(dark) };
-                    ui.painter().rect_filled(rect.shrink(2.5), CornerRadius::same(theme::RADIUS), bg);
-                    if !active {
-                        paint_glass(ui.painter(), rect.shrink(2.5), theme::RADIUS, ui.ctx().animate_bool(resp.id, resp.hovered()), dark);
-                    }
-                    let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), vec2(28.0, 20.0));
-                    // The little pictures take a tint of the accent inside.
-                    let (line, inside) = if active { (accent(), bg) } else { (icon_ink(dark), theme::mix(theme::over(bg, panel_fill(dark)), accent(), if dark { 0.3 } else { 0.2 })) };
-                    paint_icon(ui.painter(), &spec, icon, &Palette::light(), Some((line, inside)));
-                    let font = FontId::proportional(11.0);
-                    let colour = if active { v.strong_text_color() } else { v.text_color() };
-                    // Narrower than the tile, to leave room for the "…" of a name cut short.
-                    let label = ui.painter().layout(spec.label.clone(), font.clone(), colour, rect.width() - 16.0);
-                    let first = label.rows.first().map(|r| r.text()).unwrap_or_default();
-                    let shown = if label.rows.len() > 1 { format!("{}…", first.trim_end()) } else { spec.label.clone() };
-                    ui.painter().text(pos2(rect.center().x, rect.bottom() - 13.0), Align2::CENTER_CENTER, shown, font, colour);
-                    if resp.on_hover_text(&spec.label).clicked() {
-                        pick = Some(e.clone());
-                    }
-                }
-            });
-        }
-        pick
-    }
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -3079,7 +2925,7 @@ impl App {
     /// The minimap's clicks and drags; true while the pointer is on it.
     fn minimap_input(&mut self, ui: &egui::Ui) -> bool {
         let bounds = self.diagram().and_then(|d| d.bounds()).filter(|_| self.show_minimap && !self.hide_selection && matches!(self.drag, Drag::None));
-        let out = self.minimap.interact(ui, self.canvas_rect, &self.view(), bounds);
+        let out = self.minimap.interact(ui, self.canvas_rect, chrome::MINIMAP_LIFT, &self.view(), bounds);
         if let Some(centre) = out.centre {
             let (_, zoom) = self.view_state();
             let pan = crate::minimap::pan_to(centre, self.canvas_rect.size(), zoom);
@@ -3951,7 +3797,7 @@ fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     let under = ui.painter().add(egui::Shape::Noop);
     let resp = ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.0).color(words)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE));
     let lift = ui.ctx().animate_bool(resp.id.with("lift"), enabled && resp.hovered()) * 0.14;
-    let fill = theme::mix(fill, Color32::WHITE, lift).gamma_multiply(if enabled { 1.0 } else { 0.45 });
+    let fill = theme::mix(fill, theme::primary_lift(), lift).gamma_multiply(if enabled { 1.0 } else { 0.45 });
     ui.painter().set(under, egui::Shape::rect_filled(resp.rect, CornerRadius::same(theme::RADIUS), fill));
     resp
 }
@@ -4010,14 +3856,30 @@ fn square_handle(painter: &egui::Painter, at: Pos2, dark: bool) {
     painter.rect(r, CornerRadius::ZERO, canvas_fill(dark), Stroke::new(1.5, accent()), StrokeKind::Middle);
 }
 
+/// What the list panel beside the rail lists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LeftTab {
+    Diagrams,
+    Shapes,
+}
+
 #[derive(Clone, Copy)]
 enum Icon {
     Undo,
     Redo,
-    Sliders,
+    Gear,
     Plus,
     Search,
     Keyboard,
+    /// A window with a bar at one side, filled while that bar shows.
+    PanelLeft(bool),
+    PanelRight(bool),
+    Layers,
+    Shapes,
+    Grip,
+    Close,
+    ChevronRight,
+    ChevronDown,
 }
 
 /// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
@@ -4041,11 +3903,17 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
         (None, true) => icon_ink(dark),
         (None, false) => muted(dark).gamma_multiply(0.5),
     };
-    let w = Stroke::new(1.5, colour);
     // A pressed button's picture sinks by a point, down and to the right, as the original's
     // toolbar buttons do.
     let pressed = enabled && resp.is_pointer_button_down_on();
     let c = rect.center() + if pressed { vec2(PRESS_SHIFT, PRESS_SHIFT) } else { Vec2::ZERO };
+    draw_icon(p, c, icon, colour);
+    resp.on_hover_text(tip)
+}
+
+/// One of the small line drawings, centred on `c`.
+fn draw_icon(p: &egui::Painter, c: Pos2, icon: Icon, colour: Color32) {
+    let w = Stroke::new(1.5, colour);
     match icon {
         Icon::Undo | Icon::Redo => {
             // An arrow that leaves to one side and curls back underneath.
@@ -4060,12 +3928,21 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
             pts.push(at(-1.5, 5.5));
             p.add(egui::Shape::line(pts, w));
         }
-        Icon::Sliders => {
-            for (y, knob) in [(-3.5, 3.0), (3.5, -3.0)] {
-                p.line_segment([c + vec2(-6.5, y), c + vec2(6.5, y)], w);
-                // The knobs are filled, so the line doesn't show through them.
-                p.circle(c + vec2(knob, y), 2.0, theme::bar_fill(dark)[2], w);
+        Icon::Gear => {
+            // A cog: eight teeth around a ring, and the hole for its axle.
+            const TEETH: usize = 8;
+            let (outer, inner) = (7.6, 5.6);
+            let step = std::f32::consts::TAU / TEETH as f32;
+            let mut pts = vec![];
+            for i in 0..TEETH {
+                let a = step * i as f32;
+                // Each tooth is narrower at its tip than at its root.
+                for (r, da) in [(inner, -0.27), (outer, -0.16), (outer, 0.16), (inner, 0.27)] {
+                    pts.push(c + vec2((a + da).cos(), (a + da).sin()) * r);
+                }
             }
+            p.add(egui::Shape::closed_line(pts, Stroke::new(1.4, colour)));
+            p.circle_stroke(c, 2.4, Stroke::new(1.4, colour));
         }
         Icon::Plus => {
             p.line_segment([c - vec2(5.5, 0.0), c + vec2(5.5, 0.0)], w);
@@ -4083,8 +3960,46 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Op
             }
             p.line_segment([c + vec2(-3.5, 3.5), c + vec2(3.5, 3.5)], w);
         }
+        Icon::PanelLeft(on) | Icon::PanelRight(on) => {
+            let s = if matches!(icon, Icon::PanelLeft(_)) { -1.0 } else { 1.0 };
+            let frame = Rect::from_center_size(c, vec2(16.0, 13.0));
+            p.rect_stroke(frame, CornerRadius::same(3), w, StrokeKind::Middle);
+            let x = c.x + s * 2.5;
+            p.line_segment([pos2(x, frame.top()), pos2(x, frame.bottom())], w);
+            if on {
+                let bar = Rect::from_min_max(pos2(x.min(c.x + s * 8.0), frame.top()), pos2(x.max(c.x + s * 8.0), frame.bottom()));
+                p.rect_filled(bar.shrink(1.6), CornerRadius::same(1), colour);
+            }
+        }
+        Icon::Layers => {
+            // Sheets lying on each other.
+            let sheet = |y: f32| vec![c + vec2(0.0, y - 3.5), c + vec2(7.0, y), c + vec2(0.0, y + 3.5), c + vec2(-7.0, y)];
+            p.add(egui::Shape::closed_line(sheet(-3.0), w));
+            p.add(egui::Shape::line(vec![c + vec2(-7.0, 1.0), c + vec2(0.0, 4.5), c + vec2(7.0, 1.0)], w));
+            p.add(egui::Shape::line(vec![c + vec2(-7.0, 4.5), c + vec2(0.0, 8.0), c + vec2(7.0, 4.5)], w));
+        }
+        Icon::Shapes => {
+            p.rect_stroke(Rect::from_min_max(c + vec2(-7.5, -7.5), c + vec2(1.0, 1.0)), CornerRadius::same(2), w, StrokeKind::Middle);
+            p.circle_stroke(c + vec2(3.0, 3.0), 4.5, w);
+        }
+        Icon::Grip => {
+            for x in [-2.5, 2.5] {
+                for y in [-5.0, 0.0, 5.0] {
+                    p.circle_filled(c + vec2(x, y), 1.2, colour);
+                }
+            }
+        }
+        Icon::Close => {
+            p.line_segment([c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)], w);
+            p.line_segment([c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)], w);
+        }
+        Icon::ChevronRight => {
+            p.add(egui::Shape::line(vec![c + vec2(-2.0, -4.0), c + vec2(2.0, 0.0), c + vec2(-2.0, 4.0)], w));
+        }
+        Icon::ChevronDown => {
+            p.add(egui::Shape::line(vec![c + vec2(-4.0, -2.0), c + vec2(0.0, 2.0), c + vec2(4.0, -2.0)], w));
+        }
     }
-    resp.on_hover_text(tip)
 }
 
 /// How round the floating cards are.
@@ -4194,9 +4109,9 @@ fn apply_style(ctx: &egui::Context, dark: bool, motion: bool) {
 /// overlap in its own darker colour. It is the same picture as the app icon
 /// (packaging/visualcraft.svg, whose 256-unit coordinates these are, cropped to the mark as the
 /// 16 and 32 px icon files are), so the top bar, the window and the launcher all show one icon.
-/// The shapes carry their own colours and read on light and dark bars, so the ink colour isn't
-/// used. Everything is a filled outline, so it stays sharp at any scale.
-fn paint_logo(p: &egui::Painter, r: Rect, _ink: Color32) {
+/// The colours are the look's (greys in Mono). Everything is a filled outline, so it stays sharp
+/// at any scale.
+fn paint_logo(p: &egui::Painter, r: Rect, dark: bool) {
     use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
     const CROP: (f32, f32, f32) = (18.0, 14.0, 222.0);
     let k = r.width().min(r.height()) / CROP.2;
@@ -4229,22 +4144,23 @@ fn paint_logo(p: &egui::Painter, r: Rect, _ink: Color32) {
             centre + vec2(d.x - d.y, d.x + d.y) * FRAC_1_SQRT_2
         })
         .collect();
-    let fill = |pts: &[Pos2], rgb: (u8, u8, u8)| {
+    let [square_fill, circle_fill, square_circle_fill, diamond_fill, diamond_square_fill, diamond_circle_fill, all_fill] = theme::logo(dark);
+    let fill = |pts: &[Pos2], colour: Color32| {
         if pts.len() >= 3 {
             let pts = pts.iter().map(|q| o + q.to_vec2() * k).collect();
-            p.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(rgb.0, rgb.1, rgb.2), Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(pts, colour, Stroke::NONE));
         }
     };
     let square_circle = convex_overlap(&square, &circle);
     let diamond_square = convex_overlap(&diamond, &square);
     let diamond_circle = convex_overlap(&diamond, &circle);
-    fill(&square, (0x2d, 0xd4, 0xbf));
-    fill(&circle, (0x3b, 0x82, 0xf6));
-    fill(&square_circle, (0x0e, 0x74, 0x90));
-    fill(&diamond, (0xfb, 0xbf, 0x24));
-    fill(&diamond_square, (0x0f, 0x76, 0x6e));
-    fill(&diamond_circle, (0x1e, 0x40, 0xaf));
-    fill(&convex_overlap(&diamond_square, &circle), (0x13, 0x4e, 0x4a));
+    fill(&square, square_fill);
+    fill(&circle, circle_fill);
+    fill(&square_circle, square_circle_fill);
+    fill(&diamond, diamond_fill);
+    fill(&diamond_square, diamond_square_fill);
+    fill(&diamond_circle, diamond_circle_fill);
+    fill(&convex_overlap(&diamond_square, &circle), all_fill);
 }
 
 /// The part two convex outlines share (both clockwise on screen): `a` cut by each edge of `b`.
@@ -4333,6 +4249,7 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str, col: Color32) {
 
 /// A full-width, left-aligned list entry: a small grey picture of its diagram type and its name.
 /// The open diagram's row has a soft fill.
+#[allow(dead_code)]
 fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str, family: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let dark = ui.visuals().dark_mode;
@@ -4496,7 +4413,7 @@ fn config_dir() -> Option<PathBuf> {
 #[serde(default)]
 struct Prefs {
     dark: bool,
-    /// Soft or Catppuccin.
+    /// Mono, Soft or Catppuccin; a file that names none gets the default.
     look: theme::Look,
     /// Follow the system's light or dark theme (overrides `dark`).
     system_theme: bool,
@@ -4509,6 +4426,8 @@ struct Prefs {
     show_props: bool,
     hide_left: bool,
     hide_right: bool,
+    /// The properties bar stands at the left of the board.
+    props_left: bool,
     scroll_zooms: bool,
     /// Connector style a new diagram starts with.
     new_connectors: model::ConnectorStyle,
@@ -4536,7 +4455,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             dark: false,
-            look: theme::Look::Soft,
+            look: theme::Look::default(),
             system_theme: false,
             ui_scale: 1.0,
             show_grid: false,
@@ -4545,6 +4464,7 @@ impl Default for Prefs {
             show_props: false,
             hide_left: false,
             hide_right: false,
+            props_left: false,
             scroll_zooms: false,
             new_connectors: model::ConnectorStyle::default(),
             reopen_last: false,
@@ -5155,6 +5075,43 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where the bars are is remembered: the properties' side and both bars' hidden state go
+    /// through the settings file and back; a file from before the layout or the looks existed
+    /// loads with the bars shown, the properties at the right and the Mono look.
+    #[test]
+    fn layout_is_remembered() {
+        let mut app = App::new(None, None);
+        (app.props_left, app.hide_left, app.hide_right) = (true, true, true);
+        let saved = serde_json::to_string(&app.current_prefs()).unwrap();
+        let mut again = App::new(None, None);
+        assert!(!again.props_left && !again.hide_left && !again.hide_right);
+        again.set_prefs(serde_json::from_str(&saved).unwrap());
+        assert!(again.props_left && again.hide_left && again.hide_right);
+
+        let old: Prefs = serde_json::from_str(r#"{"dark":true}"#).unwrap();
+        assert!(old.dark && !old.props_left && !old.hide_left && !old.hide_right);
+        assert!(old.look == theme::Look::Mono);
+        let soft: Prefs = serde_json::from_str(r#"{"look":"Soft"}"#).unwrap();
+        assert!(soft.look == theme::Look::Soft);
+    }
+
+    /// A new selection opens the properties even when they were hidden; hiding them again
+    /// with the same selection keeps them hidden.
+    #[test]
+    fn selecting_opens_the_properties() {
+        let mut app = App::new(None, None);
+        app.hide_right = true;
+        app.open_props_for_selection();
+        assert!(app.hide_right);
+        app.sel = vec![1];
+        app.open_props_for_selection();
+        assert!(!app.hide_right);
+        app.hide_right = true;
+        app.open_props_for_selection();
+        assert!(app.hide_right);
+    }
+
 
     /// Find looks through names and what hangs on them, best matches first, and opening a
     /// result goes to its diagram with the shape selected.

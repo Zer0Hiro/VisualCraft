@@ -50,6 +50,8 @@ fn main() -> eframe::Result<()> {
     let mut text_pane: Option<String> = None;
     let mut select: Option<String> = None;
     let mut hover: Option<egui::Pos2> = None;
+    // For pictures of the layout: the properties at the left, a bar hidden, the diagram list.
+    let (mut props_left, mut hide_left, mut hide_right, mut list_diagrams) = (false, false, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -58,7 +60,7 @@ fn main() -> eframe::Result<()> {
             "--dark" => dark = true,
             "--theme" => match args.next().as_deref().and_then(theme::Look::named) {
                 Some(l) => look = Some(l),
-                None => eprintln!("--theme takes soft or catppuccin."),
+                None => eprintln!("--theme takes mono, soft or catppuccin."),
             },
             "--find" => find = args.next(),
             "--shortcuts" => shortcuts = true,
@@ -73,6 +75,10 @@ fn main() -> eframe::Result<()> {
             "--zoom" => zoom = args.next().and_then(|z| z.parse().ok()),
             "--text-pane" => text_pane = args.next(),
             "--select" => select = args.next(),
+            "--props-left" => props_left = true,
+            "--hide-left" => hide_left = true,
+            "--hide-right" => hide_right = true,
+            "--list-diagrams" => list_diagrams = true,
             "--hover" => {
                 hover = args.next().and_then(|v| {
                     let (x, y) = v.split_once(',')?;
@@ -80,7 +86,7 @@ fn main() -> eframe::Result<()> {
                 })
             }
             "-h" | "--help" => {
-                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
+                println!("visualcraft [project.vcraft] [--diagram NAME (* and ? allowed)] [--dark] [--theme mono|soft|catppuccin] [--find TEXT] [--shortcuts] [--settings] [--select SHAPE] [--zoom FACTOR] [--hover X,Y] [--text-pane mermaid|plantuml] [--screenshot out.png] [--pdf out.pdf [--all-diagrams] [--page fit|a4|letter]]");
                 return Ok(());
             }
             _ => open = Some(PathBuf::from(a)),
@@ -137,6 +143,12 @@ fn main() -> eframe::Result<()> {
             if !app.select_named(name) {
                 eprintln!("Shape \"{name}\" not found.");
             }
+        }
+        app.props_left |= props_left;
+        app.hide_left |= hide_left;
+        app.hide_right |= hide_right;
+        if list_diagrams {
+            app.left_tab = app::LeftTab::Diagrams;
         }
         app.start_zoom = zoom;
         app.hover_at = hover;

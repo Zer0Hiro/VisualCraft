@@ -2,8 +2,9 @@
 //! accent, in light and dark.
 //!
 //! Every colour the interface uses comes from here, so the look is one column of choices rather
-//! than changes scattered over the panels. There are two looks: Soft (a periwinkle accent on white
-//! and blue-grey) and Catppuccin (Latte in light mode, Mocha in dark, with Mauve as the accent).
+//! than changes scattered over the panels. There are three looks: Mono (black, white and greys
+//! only), Soft (a periwinkle accent on white and blue-grey) and Catppuccin (Latte in light mode,
+//! Mocha in dark, with Mauve as the accent).
 
 use eframe::egui::{self, pos2, Color32, Mesh, Rect};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -14,23 +15,26 @@ static LOOK: AtomicU8 = AtomicU8::new(0);
 /// Which palette the interface wears.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Look {
+    /// Black and white: neutral greys with no colour of its own.
     #[default]
+    Mono,
     Soft,
     /// The Catppuccin palette: Latte when light, Mocha when dark.
     Catppuccin,
 }
 
 impl Look {
-    pub const ALL: [Look; 2] = [Look::Soft, Look::Catppuccin];
+    pub const ALL: [Look; 3] = [Look::Mono, Look::Soft, Look::Catppuccin];
 
     pub fn label(self) -> &'static str {
         match self {
+            Look::Mono => "Mono",
             Look::Soft => "Soft",
             Look::Catppuccin => "Catppuccin",
         }
     }
 
-    /// The look named on the command line ("soft", "catppuccin").
+    /// The look named on the command line ("mono", "soft", "catppuccin").
     pub fn named(name: &str) -> Option<Look> {
         Look::ALL.into_iter().find(|l| l.label().eq_ignore_ascii_case(name))
     }
@@ -48,6 +52,10 @@ pub fn set_look(look: Look) {
 
 fn is_dark() -> bool {
     DARK.load(Ordering::Relaxed)
+}
+
+fn mono() -> bool {
+    LOOK.load(Ordering::Relaxed) == Look::Mono as u8
 }
 
 fn catppuccin() -> bool {
@@ -145,6 +153,11 @@ const fn soft(dark: bool, light: u32, night: u32) -> Color32 {
     rgb(if dark { night } else { light })
 }
 
+/// Mono's grey for the mode, from its light and its dark one.
+const fn grey(dark: bool, light: u32, night: u32) -> Color32 {
+    rgb(if dark { night } else { light })
+}
+
 /// Soft's accent as a fill that carries white words.
 const STRONG: Color32 = rgb(0x4667e0);
 /// Soft's accent on dark panels.
@@ -157,6 +170,9 @@ pub const RADIUS: u8 = 10;
 /// Strong enough to carry light words in light mode; in dark mode a brighter shade that reads on
 /// dark panels. Catppuccin's is Mauve.
 pub fn accent() -> Color32 {
+    if mono() {
+        return grey(is_dark(), 0x161616, 0xffffff);
+    }
     let dark = is_dark();
     if catppuccin() {
         flavour(dark).mauve
@@ -178,6 +194,9 @@ pub fn link() -> Color32 {
 
 /// What is drawn on a fill of the accent, as the tick of a ticked box.
 pub fn on_accent(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xffffff, 0x141414);
+    }
     if catppuccin() {
         let f = flavour(dark);
         if dark { f.crust } else { f.base }
@@ -190,6 +209,9 @@ pub fn on_accent(dark: bool) -> Color32 {
 
 /// The fill and the words of a small pill, as around the diagram type in the status line.
 pub fn chip(dark: bool) -> (Color32, Color32) {
+    if mono() {
+        return (grey(dark, 0xe8e8e8, 0x343434), grey(dark, 0x1f1f1f, 0xececec));
+    }
     if catppuccin() {
         let f = flavour(dark);
         (row_fill(dark), mix(f.mauve, f.text, if dark { 0.15 } else { 0.6 }))
@@ -202,6 +224,10 @@ pub fn chip(dark: bool) -> (Color32, Color32) {
 
 /// The fill and the words of the main action's button: one solid colour, in both modes.
 pub fn primary() -> (Color32, Color32) {
+    if mono() {
+        let dark = is_dark();
+        return (grey(dark, 0x161616, 0xf4f4f4), grey(dark, 0xffffff, 0x141414));
+    }
     if catppuccin() {
         let dark = is_dark();
         (flavour(dark).mauve, on_accent(dark))
@@ -210,8 +236,42 @@ pub fn primary() -> (Color32, Color32) {
     }
 }
 
-/// A family's colour, for the round tile beside a diagram's name.
+/// What the main action's button leans towards under the pointer.
+pub fn primary_lift() -> Color32 {
+    if mono() {
+        primary().1
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// The round tile behind a diagram type's picture and the picture's lines, from its family's
+/// colour. Mono has no tile: the picture is a plain line drawing.
+pub fn kind_tile(family: Color32, dark: bool) -> Option<(Color32, Color32)> {
+    if mono() {
+        return None;
+    }
+    let line = if dark { mix(family, Color32::WHITE, 0.45) } else { mix(family, Color32::BLACK, 0.22) };
+    Some((mix(panel_fill(dark), family, if dark { 0.3 } else { 0.2 }), line))
+}
+
+/// The colours of the app's mark: the square, the circle, where those two overlap, the diamond,
+/// the diamond on the square, the diamond on the circle, and where all three meet. Mono's are
+/// the bar's ink at different strengths, darker where shapes overlap.
+pub fn logo(dark: bool) -> [Color32; 7] {
+    if mono() {
+        let (ground, ink) = (bar_fill(dark)[0], ink(dark));
+        [0.55, 0.8, 0.36, 1.0, 0.26, 0.44, 0.16].map(|strength| mix(ground, ink, strength))
+    } else {
+        [0x2dd4bf, 0x3b82f6, 0x0e7490, 0xfbbf24, 0x0f766e, 0x1e40af, 0x134e4a].map(rgb)
+    }
+}
+
+/// A family's colour, for the round tile beside a diagram's name. Mono's is one grey.
 pub fn family_colour(f: &str) -> Color32 {
+    if mono() {
+        return grey(is_dark(), 0x6e6e6e, 0x9a9a9a);
+    }
     if catppuccin() {
         let c = flavour(is_dark());
         return match f {
@@ -239,6 +299,9 @@ pub fn family_colour(f: &str) -> Color32 {
 
 /// Panels and cards: white, or a dark blue-grey; Catppuccin's Base.
 pub fn panel_fill(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xffffff, 0x202020);
+    }
     if catppuccin() {
         flavour(dark).base
     } else if dark {
@@ -251,6 +314,9 @@ pub fn panel_fill(dark: bool) -> Color32 {
 /// What stands behind small things drawn on the canvas (handles, key caps): the backdrop's
 /// middle, as one colour.
 pub fn canvas_fill(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xf3f3f3, 0x181818);
+    }
     if catppuccin() {
         let (from, to) = backdrop(dark);
         mix(from, to, 0.5)
@@ -262,6 +328,9 @@ pub fn canvas_fill(dark: bool) -> Color32 {
 /// The two corners of the backdrop the cards float on and the canvas shows (top left, bottom
 /// right). Catppuccin's runs from Mantle to Crust.
 pub fn backdrop(dark: bool) -> (Color32, Color32) {
+    if mono() {
+        return (canvas_fill(dark), canvas_fill(dark));
+    }
     if catppuccin() {
         let f = flavour(dark);
         (f.mantle, f.crust)
@@ -275,6 +344,9 @@ pub fn backdrop(dark: bool) -> (Color32, Color32) {
 /// The colours the top bar runs through, left to right. Catppuccin's is its darkest ground with
 /// a faint wash of Blue, Lavender and Mauve.
 pub fn bar_fill(dark: bool) -> [Color32; 3] {
+    if mono() {
+        return [canvas_fill(dark); 3];
+    }
     if catppuccin() {
         let f = flavour(dark);
         let ground = if dark { f.mantle } else { f.crust };
@@ -298,6 +370,9 @@ pub fn bar_wash(dark: bool) -> u16 {
 
 /// Quieter words and lines on the top bar.
 pub fn bar_muted(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0x5c5c5c, 0xa8a8a8);
+    }
     if catppuccin() {
         flavour(dark).subtext0
     } else {
@@ -307,6 +382,9 @@ pub fn bar_muted(dark: bool) -> Color32 {
 
 /// The hairline around fields and outlined buttons.
 pub fn hairline(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xe2e2e2, 0x333333);
+    }
     if catppuccin() {
         flavour(dark).surface0
     } else {
@@ -316,6 +394,9 @@ pub fn hairline(dark: bool) -> Color32 {
 
 /// The stronger line around a button under the pointer and around a chosen cell.
 pub fn edge(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xc6c6c6, 0x505050);
+    }
     if catppuccin() {
         flavour(dark).surface2
     } else {
@@ -325,6 +406,9 @@ pub fn edge(dark: bool) -> Color32 {
 
 /// The fill of a button or a row under the pointer.
 pub fn hover_fill(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xededed, 0x2e2e2e);
+    }
     if catppuccin() {
         let f = flavour(dark);
         if dark { f.surface0 } else { mix(f.surface0, f.base, 0.35) }
@@ -336,6 +420,9 @@ pub fn hover_fill(dark: bool) -> Color32 {
 
 /// The ground of a field you type in.
 pub fn field_fill(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xf6f6f6, 0x2a2a2a);
+    }
     if catppuccin() {
         flavour(dark).mantle
     } else {
@@ -345,6 +432,9 @@ pub fn field_fill(dark: bool) -> Color32 {
 
 /// The darkest text.
 pub fn ink(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0x141414, 0xf2f2f2);
+    }
     if catppuccin() {
         flavour(dark).text
     } else {
@@ -354,6 +444,9 @@ pub fn ink(dark: bool) -> Color32 {
 
 /// Running text that is no control: a little quieter than the darkest.
 pub fn body_ink(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0x262626, 0xd9d9d9);
+    }
     if catppuccin() {
         flavour(dark).text
     } else {
@@ -363,6 +456,9 @@ pub fn body_ink(dark: bool) -> Color32 {
 
 /// Secondary text: headers, labels above fields, the status line.
 pub fn muted(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0x6b6b6b, 0x9c9c9c);
+    }
     if catppuccin() {
         flavour(dark).subtext0
     } else {
@@ -372,6 +468,9 @@ pub fn muted(dark: bool) -> Color32 {
 
 /// The strokes of the small pictures in the sidebar.
 pub fn icon_ink(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0x3b3b3b, 0xc4c4c4);
+    }
     if catppuccin() {
         flavour(dark).subtext1
     } else {
@@ -381,6 +480,9 @@ pub fn icon_ink(dark: bool) -> Color32 {
 
 /// The soft fill behind the open diagram's row and other chosen things.
 pub fn row_fill(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xe7e7e7, 0x383838);
+    }
     if catppuccin() {
         let f = flavour(dark);
         if dark { mix(f.surface0, f.mauve, 0.16) } else { mix(f.base, f.mauve, 0.16) }
@@ -391,6 +493,9 @@ pub fn row_fill(dark: bool) -> Color32 {
 
 /// The dots of the canvas grid.
 pub fn grid_dot(dark: bool) -> Color32 {
+    if mono() {
+        return grey(dark, 0xcdcdcd, 0x343434);
+    }
     if catppuccin() {
         let f = flavour(dark);
         if dark { f.surface1 } else { f.surface2 }
@@ -410,6 +515,9 @@ pub fn danger(dark: bool) -> Color32 {
 
 /// The message that pops up over the canvas: its fill, the fill of its button, and its words.
 pub fn toast(dark: bool) -> (Color32, Color32, Color32) {
+    if mono() {
+        return (grey(dark, 0x1a1a1a, 0x2e2e2e), grey(dark, 0x3a3a3a, 0x474747), Color32::WHITE);
+    }
     if catppuccin() {
         let f = flavour(dark);
         if dark { (f.surface0, f.surface1, f.text) } else { (f.text, f.subtext0, f.base) }
@@ -423,7 +531,9 @@ pub fn toast(dark: bool) -> (Color32, Color32, Color32) {
 /// The overview in the canvas corner: its fill, its border, its lines and a plain shape's fill.
 pub fn minimap(dark: bool) -> (Color32, Color32, Color32, Color32) {
     let glass = |c: Color32, a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
-    if catppuccin() {
+    if mono() {
+        (glass(panel_fill(dark), 232), grey(dark, 0xd9d9d9, 0x3a3a3a), grey(dark, 0x555555, 0x9c9c9c), grey(dark, 0xe5e5e5, 0x3a3a3a))
+    } else if catppuccin() {
         let f = flavour(dark);
         (glass(if dark { f.mantle } else { f.base }, 232), f.surface0, f.overlay2, if dark { f.surface1 } else { f.surface0 })
     } else if dark {
@@ -437,7 +547,14 @@ pub fn minimap(dark: bool) -> (Color32, Color32, Color32, Color32) {
 /// under a card shows as a soft shape.
 pub fn glass_fill(dark: bool) -> Color32 {
     let c = panel_fill(dark);
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), if dark { 180 } else { 194 })
+    // Mono's cards are nearly solid, with only a hint of what lies under them.
+    let alpha = match (mono(), dark) {
+        (true, true) => 206,
+        (true, false) => 214,
+        (false, true) => 180,
+        (false, false) => 194,
+    };
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 
 /// The thin light line around a pane of glass.
@@ -454,11 +571,13 @@ pub fn glass_sheen(dark: bool) -> u8 {
     }
 }
 
-/// The resting fill of a shape's tile in the sidebar: a breath of the accent, see-through like
-/// the card it sits on.
-pub fn tile_fill(dark: bool) -> Color32 {
-    let a = accent();
-    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), if dark { 18 } else { 11 })
+/// The inside of a shape's small picture in the list: a tint of the accent, or in Mono the card.
+pub fn picture_fill(dark: bool) -> Color32 {
+    if mono() {
+        panel_fill(dark)
+    } else {
+        mix(panel_fill(dark), accent(), if dark { 0.3 } else { 0.2 })
+    }
 }
 
 /// What a card's glass lies on, under the softened shapes.
@@ -494,7 +613,13 @@ pub fn glass_hover(dark: bool) -> Color32 {
         let light = if catppuccin() { flavour(true).text } else { Color32::WHITE };
         glass(mix(light, accent(), 0.25), 18)
     } else {
-        let tint = if catppuccin() { flavour(false).mauve } else { STRONG };
+        let tint = if mono() {
+            Color32::BLACK
+        } else if catppuccin() {
+            flavour(false).mauve
+        } else {
+            STRONG
+        };
         glass(tint, 14)
     }
 }
@@ -509,6 +634,8 @@ pub fn over(top: Color32, under: Color32) -> Color32 {
 pub fn card_shadow(dark: bool) -> egui::Shadow {
     let color = if dark {
         Color32::from_black_alpha(110)
+    } else if mono() {
+        Color32::from_black_alpha(26)
     } else if catppuccin() {
         Color32::from_rgba_unmultiplied(76, 79, 105, 34)
     } else {
@@ -579,7 +706,7 @@ mod tests {
         for look in Look::ALL {
             set_look(look);
             // Catppuccin's own Text on Base is a little softer than Soft's ink on white.
-            let floor = if look == Look::Soft { 7.0 } else { 6.5 };
+            let floor = if look == Look::Catppuccin { 6.5 } else { 7.0 };
             for dark in [false, true] {
                 set_dark(dark);
                 assert!(contrast(ink(dark), panel_fill(dark)) > floor, "{look:?} ink");
@@ -594,7 +721,7 @@ mod tests {
                 assert!(contrast(words, fill) > 4.5, "{look:?} toast");
             }
         }
-        set_look(Look::Soft);
+        set_look(Look::default());
         set_dark(false);
     }
 
@@ -618,7 +745,33 @@ mod tests {
                 }
             }
         }
-        set_look(Look::Soft);
+        set_look(Look::default());
+        set_dark(false);
+    }
+
+    /// Mono's interface has no colour at all: every one of its choices is a grey.
+    #[test]
+    fn mono_is_grey() {
+        let _turn = SWITCHING.lock().unwrap_or_else(|e| e.into_inner());
+        set_look(Look::Mono);
+        for dark in [false, true] {
+            set_dark(dark);
+            let (chip_fill, chip_words) = chip(dark);
+            let (main_fill, main_words) = primary();
+            let (toast_fill, toast_button, toast_words) = toast(dark);
+            let (map_fill, map_border, map_ink, map_paper) = minimap(dark);
+            let (from, to) = backdrop(dark);
+            let mut all = vec![accent(), link(), on_accent(dark), chip_fill, chip_words, main_fill, main_words, primary_lift(), family_colour("UML"), panel_fill(dark), canvas_fill(dark), from, to];
+            all.extend([bar_muted(dark), hairline(dark), edge(dark), hover_fill(dark), field_fill(dark), ink(dark), body_ink(dark), muted(dark), icon_ink(dark), row_fill(dark), grid_dot(dark)]);
+            all.extend([toast_fill, toast_button, toast_words, map_fill, map_border, map_ink, map_paper, glass_fill(dark), glass_rim(dark), picture_fill(dark), glass_hover(dark), card_shadow(dark).color]);
+            all.extend(bar_fill(dark));
+            all.extend(logo(dark));
+            for c in all {
+                assert!(c.r() == c.g() && c.g() == c.b(), "{dark} {c:?}");
+            }
+            assert!(kind_tile(family_colour("UML"), dark).is_none());
+        }
+        set_look(Look::default());
         set_dark(false);
     }
 
@@ -627,6 +780,8 @@ mod tests {
     fn looks_have_names() {
         assert_eq!(Look::named("CATPPUCCIN"), Some(Look::Catppuccin));
         assert_eq!(Look::named("soft"), Some(Look::Soft));
+        assert_eq!(Look::named("Mono"), Some(Look::Mono));
+        assert_eq!(Look::default(), Look::Mono);
         assert_eq!(Look::named("neon"), None);
     }
 }

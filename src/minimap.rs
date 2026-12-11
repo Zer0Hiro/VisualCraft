@@ -97,9 +97,9 @@ pub struct Minimap {
 }
 
 impl Minimap {
-    /// Place the minimap and take its clicks and drags. Call before the canvas reads its input,
+    /// Place the minimap, `lift` above the canvas corner, and take its clicks and drags. Call before the canvas reads its input,
     /// and `paint` after everything else on the canvas is drawn.
-    pub fn interact(&mut self, ui: &egui::Ui, canvas: Rect, view: &View, bounds: Option<Rect>) -> Output {
+    pub fn interact(&mut self, ui: &egui::Ui, canvas: Rect, lift: f32, view: &View, bounds: Option<Rect>) -> Output {
         self.shown = None;
         let seen = visible(canvas, view);
         let room = canvas.width() >= MAX_SIZE.x * 2.0 && canvas.height() >= MAX_SIZE.y * 2.0;
@@ -109,7 +109,7 @@ impl Minimap {
         };
         let world = self.drag.map_or_else(|| world(bounds, seen), |(w, _)| w);
         let size = panel_size(world.size());
-        let panel = Rect::from_min_size(canvas.max - Vec2::splat(MARGIN) - size, size);
+        let panel = Rect::from_min_size(canvas.max - Vec2::splat(MARGIN) - vec2(0.0, lift) - size, size);
         let map = Map::new(panel.shrink(PAD), world);
         self.shown = Some(map);
 

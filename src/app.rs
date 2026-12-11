@@ -984,9 +984,9 @@ impl App {
         }
     }
 
-    /// Write a VisualCraft project that already has a file once it has unsaved changes, 
-    /// AUTOSAVE_IDLE_SECS after the last change, or at
-    /// the latest `autosave_minutes` after the first unsaved one, whichever comes first.
+    /// Write a VisualCraft project that already has a file once it has unsaved changes,
+    /// AUTOSAVE_IDLE_SECS after the last change or at the latest `autosave_minutes` after the
+    /// first unsaved one, whichever comes first.
     /// A .vpp is left alone: writing one replaces the whole file.
     fn autosave(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
@@ -2452,9 +2452,9 @@ impl App {
     /// Open a diagram and, when given, select that shape and centre the view on it.
     fn follow_to(&mut self, diagram: u64, shape: Option<u64>) {
         self.follow_link(diagram);
-        let Some(r) = shape.and_then(|id| self.diagram().filter(|d| d.id == diagram).and_then(|d| d.node(id))).map(|n| n.rect()) else { return };
-        self.sel = vec![shape.unwrap()];
-        self.pulse = shape.map(|id| (id, None));
+        let Some((id, r)) = shape.and_then(|id| self.diagram().filter(|d| d.id == diagram).and_then(|d| d.node(id)).map(|n| (id, n.rect()))) else { return };
+        self.sel = vec![id];
+        self.pulse = Some((id, None));
         let zoom = self.views.get(&diagram).map_or(1.0, |v| v.1);
         let avail = self.canvas_rect.size();
         self.glide_to(avail / 2.0 - r.center().to_vec2() * zoom, zoom, GLIDE_SECS);
@@ -3566,7 +3566,7 @@ impl App {
                 let list: Vec<&crate::catalog::DiagramType> =
                     if q.is_empty() { self.cat.diagrams.iter().filter(|d| d.family == nd.family).collect() } else { self.cat.search_types(&q) };
                 // While searching, the top row is picked until another is clicked.
-                let picked = nd.chosen.clone().or_else(|| (!q.is_empty()).then(|| list.first().map(|d| d.name.clone())).flatten());
+                let picked = nd.chosen.clone().or_else(|| list.first().filter(|_| !q.is_empty()).map(|d| d.name.clone()));
                 let pal = self.palette();
                 egui::ScrollArea::vertical().max_height(400.0).min_scrolled_height(400.0).show(ui, |ui| {
                     for d in &list {
@@ -3970,12 +3970,12 @@ enum Icon {
     ChevronDown,
 }
 
-/// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
-/// draws it in a given colour (on a coloured bar, say) rather than the usual icon grey.
 /// How far a pressed button's picture moves down and right, in points, while the button is
 /// armed, pressed or selected.
 const PRESS_SHIFT: f32 = 1.0;
 
+/// A button that is only a small line drawing, with a soft tile behind it on hover. `tint`
+/// draws it in a given colour (on a coloured bar, say) rather than the usual icon grey.
 fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str, tint: Option<Color32>) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -4330,36 +4330,6 @@ fn paint_kind_glyph(p: &egui::Painter, r: Rect, kind: &str, col: Color32) {
         let letter: String = kind.chars().take(1).collect();
         p.text(c, Align2::CENTER_CENTER, letter, FontId::proportional(10.0), col);
     }
-}
-
-/// A full-width, left-aligned list entry: a small grey picture of its diagram type and its name.
-/// The open diagram's row has a soft fill.
-#[allow(dead_code)]
-fn list_row(ui: &mut egui::Ui, selected: bool, kind: &str, text: &str, family: Color32) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    let dark = ui.visuals().dark_mode;
-    let round = CornerRadius::same(theme::RADIUS);
-    let lit = ui.ctx().animate_bool(resp.id, resp.hovered());
-    let p = ui.painter();
-    if selected {
-        p.rect_filled(rect, round, row_fill(dark));
-    } else if lit > 0.0 {
-        paint_glass(p, rect, theme::RADIUS, lit, dark);
-    }
-    // The diagram type's picture on a round tile in its family's colour.
-    let glyph = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(18.0, 18.0));
-    let tile = Rect::from_center_size(glyph.center() + vec2(2.0, 0.0), vec2(24.0, 24.0));
-    let line = if dark { theme::mix(family, Color32::WHITE, 0.45) } else { theme::mix(family, Color32::BLACK, 0.22) };
-    p.circle_filled(tile.center(), 12.5, theme::mix(panel_fill(dark), family, if dark { 0.3 } else { 0.2 }));
-    paint_kind_glyph(p, tile.shrink(5.0), kind, line);
-    let x = tile.right() + 9.0;
-    let color = if selected { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
-    let font = FontId::proportional(14.0);
-    let galley = p.layout(text.to_string(), font.clone(), color, rect.right() - x - 8.0);
-    let row = galley.rows.first().map(|r| r.text()).unwrap_or_default();
-    let shown = if galley.rows.len() > 1 { format!("{}…", row.trim_end()) } else { text.to_string() };
-    p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, shown, font, color);
-    resp
 }
 
 /// Draws a tiny preview of an element. With `mono` (a line colour and the colour behind it) it
@@ -5369,6 +5339,8 @@ mod tests {
         assert_eq!(sheet("wheel_zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
         assert_eq!(sheet("zoom_round_decimals").as_f64().unwrap(), 2.0);
         assert_eq!(sheet("title_update_on_change_only").as_bool(), Some(true));
+        assert_eq!(sheet("grid_spacing").as_f64().unwrap() as f32, GRID);
+        assert_eq!(sheet("snap_to_grid_default").as_bool(), Some(Prefs::default().snap));
         assert_eq!(whole_percent(1.234), 1.23);
         assert_eq!(whole_percent(0.968 + ZOOM_STEP), 1.07);
         assert_eq!(sheet("wheel_scroll_px").as_f64().unwrap() as f32, WHEEL_LINE_PX);

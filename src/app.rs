@@ -36,6 +36,12 @@ const ZOOM_MIN: f32 = 0.1;
 const ZOOM_MAX: f32 = 100.0;
 /// Zoom In / Zoom Out add or subtract this.
 const ZOOM_STEP: f32 = 0.1;
+
+/// A zoom rounded to a whole percent, as the reference rounds each zoom it sets
+/// (round(zoom * 100) / 100), so stepping after a pinch lands on clean values again.
+fn whole_percent(zoom: f32) -> f32 {
+    (zoom * 100.0).round() / 100.0
+}
 /// Pixels a mouse-wheel notch scrolls: the reference app scrolls getScrollAmount() * rotation * 10
 ///, with Java's usual
 /// scroll amount of 3.
@@ -1397,7 +1403,7 @@ impl App {
     fn zoom_step(&mut self, up: bool) {
         let here = self.diagram().map(|d| d.id);
         let (pan, zoom) = self.glide.as_ref().filter(|g| Some(g.diagram) == here).map_or_else(|| self.view_state(), |g| g.to);
-        let new_zoom = (if up { zoom + ZOOM_STEP } else { zoom - ZOOM_STEP }).clamp(ZOOM_MIN, ZOOM_MAX);
+        let new_zoom = whole_percent(if up { zoom + ZOOM_STEP } else { zoom - ZOOM_STEP }).clamp(ZOOM_MIN, ZOOM_MAX);
         let local = self.canvas_rect.size() / 2.0;
         self.glide_to(local - (local - pan) * (new_zoom / zoom), new_zoom, ZOOM_SECS);
     }
@@ -5360,6 +5366,9 @@ mod tests {
         assert_eq!(sheet("zoom_max").as_f64().unwrap() as f32, ZOOM_MAX);
         assert_eq!(sheet("zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
         assert_eq!(sheet("wheel_zoom_step").as_f64().unwrap() as f32, ZOOM_STEP);
+        assert_eq!(sheet("zoom_round_decimals").as_f64().unwrap(), 2.0);
+        assert_eq!(whole_percent(1.234), 1.23);
+        assert_eq!(whole_percent(0.968 + ZOOM_STEP), 1.07);
         assert_eq!(sheet("wheel_scroll_px").as_f64().unwrap() as f32, WHEEL_LINE_PX);
         for s in sheet("ui_scale_steps").as_str().unwrap().split('|') {
             assert!(UI_SCALES.contains(&s.parse::<f32>().unwrap()), "interface size {s} is offered");

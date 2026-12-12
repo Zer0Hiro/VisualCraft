@@ -8,7 +8,7 @@
 
 One small app. No Java, no account, no internet needed.
 
-[![Release](https://img.shields.io/badge/release-v0.8.3-4667e0)](https://github.com/Zer0Hiro/VisualCraft/releases)
+[![Release](https://img.shields.io/badge/release-v0.8.4-4667e0)](https://github.com/Zer0Hiro/VisualCraft/releases)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86-0078d4)](https://github.com/Zer0Hiro/VisualCraft/releases)
 [![Linux](https://img.shields.io/badge/Linux-deb%20%7C%20rpm%20%7C%20Arch%20%7C%20tar.gz-e95420?logo=linux&logoColor=white)](https://github.com/Zer0Hiro/VisualCraft/releases)

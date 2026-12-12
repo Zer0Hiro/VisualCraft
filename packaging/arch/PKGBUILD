@@ -1,6 +1,6 @@
 # Builds the Arch Linux package from this checkout: cd packaging/arch && makepkg
 pkgname=visualcraft
-pkgver=0.8.3
+pkgver=0.8.4
 pkgrel=1
 pkgdesc="A lean, modern diagram editor for UML, BPMN, flowcharts and more"
 arch=('x86_64')
